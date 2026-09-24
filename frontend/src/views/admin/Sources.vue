@@ -176,6 +176,19 @@
       </div>
     </div>
 
+    <!-- Pagination -->
+    <el-pagination
+      class="list-pagination"
+      background
+      layout="total, sizes, prev, pager, next, jumper"
+      :total="total"
+      v-model:current-page="currentPage"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 15, 30, 50]"
+      @current-change="loadSources"
+      @size-change="loadSources"
+    />
+
     <SourceForm v-model="formVisible" :source="currentSource" @success="loadSources" />
 
     <el-dialog v-model="showBulkCategoryDialog" title="批量设置分类" width="400px" :class="{ 'mobile-dialog': isMobile }">
@@ -223,6 +236,9 @@ interface SourceWithCheckStatus extends Source {
 
 const sources = ref<SourceWithCheckStatus[]>([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
+const total = ref(0)
 const formVisible = ref(false)
 const currentSource = ref<Source | null>(null)
 const selectedSources = ref<Source[]>([])
@@ -285,8 +301,9 @@ const wsStatusType = computed(() => {
 const loadSources = async () => {
   loading.value = true
   try {
-    const { data } = await sourcesApi.list()
-    sources.value = data
+    const { data } = await sourcesApi.list({ page: currentPage.value, page_size: pageSize.value })
+    sources.value = data.items
+    total.value = data.total
   } catch (e: any) {
     ElMessage.error('加载失败')
   } finally {
@@ -380,8 +397,8 @@ const handleStopRecording = async (row: SourceWithCheckStatus) => {
 
 const loadCategories = async () => {
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: 1, page_size: 100 })
+    categories.value = data.items
   } catch (e) {
     console.error('Failed to load categories', e)
   }
@@ -440,6 +457,16 @@ onUnmounted(() => {
 <style scoped>
 .sources-page {
   padding: 0;
+}
+
+.list-pagination {
+  margin-top: 20px;
+  justify-content: center;
+}
+
+.list-pagination :deep(.el-pagination__total),
+.list-pagination :deep(.el-pagination__sizes) {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .page-header {

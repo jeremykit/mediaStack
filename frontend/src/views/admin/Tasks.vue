@@ -116,6 +116,19 @@
         <p>暂无录制任务</p>
       </div>
     </div>
+
+    <!-- Pagination -->
+    <el-pagination
+      class="list-pagination"
+      background
+      layout="total, sizes, prev, pager, next, jumper"
+      :total="total"
+      v-model:current-page="currentPage"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 15, 30, 50]"
+      @current-change="loadTasks"
+      @size-change="loadTasks"
+    />
   </div>
 </template>
 
@@ -126,13 +139,17 @@ import { tasksApi, type Task } from '../../api/tasks'
 
 const tasks = ref<(Task & { stopping?: boolean; deleting?: boolean })[]>([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
+const total = ref(0)
 let refreshTimer: number | null = null
 
 const loadTasks = async () => {
   loading.value = true
   try {
-    const { data } = await tasksApi.list()
-    tasks.value = data
+    const { data } = await tasksApi.list({ page: currentPage.value, page_size: pageSize.value })
+    tasks.value = data.items
+    total.value = data.total
   } catch {
     ElMessage.error('加载失败')
   } finally {
@@ -217,6 +234,16 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 <style scoped>
 .tasks-page {
   padding: 0;
+}
+
+.list-pagination {
+  margin-top: 20px;
+  justify-content: center;
+}
+
+.list-pagination :deep(.el-pagination__total),
+.list-pagination :deep(.el-pagination__sizes) {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .page-header {

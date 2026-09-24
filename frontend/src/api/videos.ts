@@ -1,4 +1,5 @@
 import api from './index'
+import type { Page } from './pagination'
 
 export type VideoStatus = 'pending' | 'published' | 'offline'
 
@@ -43,15 +44,15 @@ export interface VideoListParams {
   category_id?: number
   tag_ids?: string
   status?: VideoStatus
-  skip?: number
-  limit?: number
+  page?: number
+  page_size?: number
 }
 
 export const videosApi = {
   list: (params?: VideoListParams) =>
-    api.get<Video[]>('/videos', { params }),
-  listPending: () =>
-    api.get<Video[]>('/videos', { params: { status: 'pending' } }),
+    api.get<Page<Video>>('/videos', { params }),
+  listPending: (params?: { page?: number; page_size?: number }) =>
+    api.get<Page<Video>>('/videos/pending', { params }),
   get: (id: number) => api.get<Video>(`/videos/${id}`),
   update: (id: number, data: { title?: string; description?: string }) => api.put<Video>(`/videos/${id}`, data),
   delete: (id: number) => api.delete(`/videos/${id}`),

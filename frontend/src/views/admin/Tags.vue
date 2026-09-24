@@ -51,6 +51,19 @@
       </div>
     </div>
 
+    <!-- Pagination -->
+    <el-pagination
+      class="list-pagination"
+      background
+      layout="total, sizes, prev, pager, next, jumper"
+      :total="total"
+      v-model:current-page="currentPage"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 15, 30, 50]"
+      @current-change="loadTags"
+      @size-change="loadTags"
+    />
+
     <!-- Add Dialog -->
     <el-dialog v-model="showAddDialog" title="新增标签" width="400px">
       <el-form :model="form" :rules="rules" ref="formRef" label-width="80px">
@@ -74,6 +87,9 @@ import { tagsApi, type Tag } from '../../api/tags'
 
 const tags = ref<Tag[]>([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
+const total = ref(0)
 const showAddDialog = ref(false)
 const submitting = ref(false)
 const formRef = ref<FormInstance>()
@@ -98,8 +114,9 @@ const formatDate = (dateStr: string) => {
 const loadTags = async () => {
   loading.value = true
   try {
-    const { data } = await tagsApi.list()
-    tags.value = data
+    const { data } = await tagsApi.list({ page: currentPage.value, page_size: pageSize.value })
+    tags.value = data.items
+    total.value = data.total
   } catch (e) {
     ElMessage.error('加载标签失败')
   } finally {
@@ -159,6 +176,16 @@ onMounted(loadTags)
 <style scoped>
 .tags-page {
   padding: 0;
+}
+
+.list-pagination {
+  margin-top: 20px;
+  justify-content: center;
+}
+
+.list-pagination :deep(.el-pagination__total),
+.list-pagination :deep(.el-pagination__sizes) {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .page-header {

@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 from sqlalchemy.orm import selectinload
 from typing import List
 import os
@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models import Admin, RecordTask, LiveSource, TaskStatus
 from app.schemas.task import TaskResponse, TaskWithSourceResponse
 from app.api.deps import get_current_user
+from app.schemas.page import PageResponse
 from app.services.recorder import RecorderService
 from app.config import settings
 
@@ -52,20 +53,27 @@ async def stop_recording(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.get("/tasks", response_model=List[TaskWithSourceResponse])
+@router.get("/tasks", response_model=PageResponse[TaskWithSourceResponse])
 async def list_tasks(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: Admin = Depends(get_current_user)
 ):
+    # Total count
+    total_result = await db.execute(select(func.count(RecordTask.id)))
+    total = total_result.scalar() or 0
+
     result = await db.execute(
         select(RecordTask)
         .options(selectinload(RecordTask.source).selectinload(LiveSource.category))
         .join(LiveSource)
         .order_by(RecordTask.id.desc())
-        .limit(100)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     tasks = result.scalars().all()
-    return [
+    items = [
         TaskWithSourceResponse(
             id=task.id, source_id=task.source_id, status=task.status,
             started_at=task.started_at, ended_at=task.ended_at,
@@ -78,6 +86,15 @@ async def list_tasks(
         )
         for task in tasks
     ]
+
+    from math import ceil
+    return PageResponse[TaskWithSourceResponse](
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 0,
+    )
 
 
 @router.get("/tasks/{task_id}", response_model=TaskResponse)

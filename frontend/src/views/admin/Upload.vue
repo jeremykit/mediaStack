@@ -337,8 +337,8 @@ const completeUpload = async () => {
 
 const loadCategories = async () => {
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: 1, page_size: 100 })
+    categories.value = data.items
   } catch (e) {
     console.error('Failed to load categories', e)
   }
@@ -346,8 +346,8 @@ const loadCategories = async () => {
 
 const loadTags = async () => {
   try {
-    const { data } = await tagsApi.list()
-    tags.value = data
+    const { data } = await tagsApi.list({ page: 1, page_size: 100 })
+    tags.value = data.items
   } catch (e) {
     console.error('Failed to load tags', e)
   }

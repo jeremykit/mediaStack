@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Header, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func, distinct
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from datetime import datetime
@@ -17,6 +17,7 @@ from app.schemas.video import (
 )
 from app.schemas.category import CategoryListResponse
 from app.schemas.tag import TagListResponse
+from app.schemas.page import PageResponse
 from app.api.deps import get_current_user, get_current_user_optional
 from app.config import settings
 
@@ -66,19 +67,19 @@ def video_to_response(video: VideoFile) -> VideoResponse:
     )
 
 
-@router.get("", response_model=List[VideoResponse])
+@router.get("", response_model=PageResponse[VideoResponse])
 async def list_videos(
     search: Optional[str] = Query(None),
     category_id: Optional[int] = Query(None),
     tag_ids: Optional[str] = Query(None, description="Comma-separated tag IDs"),
     status: Optional[VideoStatus] = Query(None, description="Filter by video status (logged-in users only)"),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
     x_view_code: Optional[str] = Header(None, alias="X-View-Code"),
     db: AsyncSession = Depends(get_db),
     current_user: Optional[Admin] = Depends(get_current_user_optional)
 ):
-    """List videos with optional filtering.
+    """List videos with optional filtering (paginated).
 
     Public users (no auth): Only published videos are returned, status filter is ignored.
     Logged-in users: All videos are visible, status filter can be applied.
@@ -104,6 +105,7 @@ async def list_videos(
         # Public users: only show published videos, ignore status query param
         query = query.where(VideoFile.status == VideoStatus.published)
 
+    joined_tags = False
     if tag_ids:
         try:
             tag_id_list = [int(tid.strip()) for tid in tag_ids.split(",") if tid.strip()]
@@ -111,35 +113,74 @@ async def list_videos(
                 # Videos that have any of the specified tags
                 from app.models.video_tag import video_tags
                 query = query.join(video_tags).where(video_tags.c.tag_id.in_(tag_id_list)).distinct()
+                joined_tags = True
         except ValueError:
             pass
 
-    query = query.offset(skip).limit(limit)
+    # Count total matching rows (count distinct video ids to avoid dup from tag join)
+    count_query = select(func.count(distinct(VideoFile.id)))
+    count_query = count_query.select_from(VideoFile)
+    if search:
+        count_query = count_query.where(VideoFile.title.ilike(f"%{search}%"))
+    if category_id:
+        count_query = count_query.where(VideoFile.category_id == category_id)
+    if current_user is not None:
+        if status:
+            count_query = count_query.where(VideoFile.status == status)
+    else:
+        count_query = count_query.where(VideoFile.status == VideoStatus.published)
+    if joined_tags:
+        from app.models.video_tag import video_tags
+        count_query = count_query.join(video_tags).where(video_tags.c.tag_id.in_(tag_id_list))
+    total_result = await db.execute(count_query)
+    total = total_result.scalar() or 0
+
+    query = query.offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
     videos = result.scalars().all()
 
-    return [video_to_response(v) for v in videos]
+    from math import ceil
+    return PageResponse[VideoResponse](
+        items=[video_to_response(v) for v in videos],
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 0,
+    )
 
 
-@router.get("/pending", response_model=List[VideoResponse])
+@router.get("/pending", response_model=PageResponse[VideoResponse])
 async def list_pending_videos(
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: Admin = Depends(get_current_user)
 ):
     """List pending videos for review (admin only)."""
+    total_result = await db.execute(
+        select(func.count(VideoFile.id)).where(VideoFile.status == VideoStatus.pending)
+    )
+    total = total_result.scalar() or 0
+
     query = (
         select(VideoFile)
         .options(selectinload(VideoFile.category), selectinload(VideoFile.tags))
         .where(VideoFile.status == VideoStatus.pending)
         .order_by(VideoFile.id.desc())
-        .offset(skip)
-        .limit(limit)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     result = await db.execute(query)
     videos = result.scalars().all()
-    return [video_to_response(v) for v in videos]
+
+    from math import ceil
+    return PageResponse[VideoResponse](
+        items=[video_to_response(v) for v in videos],
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 0,
+    )
 
 
 @router.post("/batch-publish", response_model=BatchOperationResponse)

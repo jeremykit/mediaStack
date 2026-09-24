@@ -1,5 +1,5 @@
 """Category management API routes."""
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from typing import List
@@ -8,13 +8,21 @@ from app.database import get_db
 from app.api.deps import get_current_user
 from app.models import Admin, Category, VideoFile
 from app.schemas.category import CategoryCreate, CategoryUpdate, CategoryResponse
+from app.schemas.page import PageResponse
 
 router = APIRouter(prefix="/api/categories", tags=["categories"])
 
 
-@router.get("", response_model=List[CategoryResponse])
-async def get_categories(db: AsyncSession = Depends(get_db)):
-    """Get all categories sorted by sort_order."""
+@router.get("", response_model=PageResponse[CategoryResponse])
+async def get_categories(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
+    db: AsyncSession = Depends(get_db)
+):
+    """Get categories sorted by sort_order (paginated)."""
+    total_result = await db.execute(select(func.count(Category.id)))
+    total = total_result.scalar() or 0
+
     # Get categories with video count
     result = await db.execute(
         select(
@@ -24,6 +32,8 @@ async def get_categories(db: AsyncSession = Depends(get_db)):
         .outerjoin(VideoFile, VideoFile.category_id == Category.id)
         .group_by(Category.id)
         .order_by(Category.sort_order, Category.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     rows = result.all()
 
@@ -38,7 +48,15 @@ async def get_categories(db: AsyncSession = Depends(get_db)):
             created_at=category.created_at,
             video_count=video_count
         ))
-    return categories
+
+    from math import ceil
+    return PageResponse[CategoryResponse](
+        items=categories,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 0,
+    )
 
 
 @router.post("", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)

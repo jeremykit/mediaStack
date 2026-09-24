@@ -1,4 +1,5 @@
 import api from './index'
+import type { Page } from './pagination'
 
 export interface Source {
   id: number
@@ -43,7 +44,8 @@ export interface SourceStatus {
 }
 
 export const sourcesApi = {
-  list: () => api.get<Source[]>('/sources'),
+  list: (params?: { page?: number; page_size?: number }) =>
+    api.get<Page<Source>>('/sources', { params }),
   get: (id: number) => api.get<Source>(`/sources/${id}`),
   create: (data: SourceCreate) => api.post<Source>('/sources', data),
   update: (id: number, data: SourceUpdate) => api.put<Source>(`/sources/${id}`, data),

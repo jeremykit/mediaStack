@@ -1,4 +1,5 @@
 import api from './index'
+import type { Page } from './pagination'
 
 export interface ViewCode {
   id: number
@@ -30,7 +31,8 @@ export interface ViewCodeVerifyResponse {
 }
 
 export const viewCodesApi = {
-  list: () => api.get<ViewCode[]>('/view-codes'),
+  list: (params?: { page?: number; page_size?: number }) =>
+    api.get<Page<ViewCode>>('/view-codes', { params }),
   create: (data: ViewCodeCreate) => api.post<ViewCode>('/view-codes', data),
   update: (id: number, data: ViewCodeUpdate) => api.put<ViewCode>(`/view-codes/${id}`, data),
   delete: (id: number) => api.delete(`/view-codes/${id}`),

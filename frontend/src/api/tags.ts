@@ -1,4 +1,5 @@
 import api from './index'
+import type { Page } from './pagination'
 
 export interface Tag {
   id: number
@@ -12,7 +13,8 @@ export interface TagCreate {
 }
 
 export const tagsApi = {
-  list: () => api.get<Tag[]>('/tags'),
+  list: (params?: { page?: number; page_size?: number }) =>
+    api.get<Page<Tag>>('/tags', { params }),
   create: (data: TagCreate) => api.post<Tag>('/tags', data),
   delete: (id: number) => api.delete(`/tags/${id}`)
 }

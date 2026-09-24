@@ -57,6 +57,19 @@
       </div>
     </div>
 
+    <!-- Pagination -->
+    <el-pagination
+      class="list-pagination"
+      background
+      layout="total, sizes, prev, pager, next, jumper"
+      :total="total"
+      v-model:current-page="currentPage"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 15, 30, 50]"
+      @current-change="loadCategories"
+      @size-change="loadCategories"
+    />
+
     <!-- Add/Edit Dialog -->
     <el-dialog
       v-model="showDialog"
@@ -87,6 +100,9 @@ import { categoriesApi, type Category } from '../../api/categories'
 
 const categories = ref<Category[]>([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
+const total = ref(0)
 const showAddDialog = ref(false)
 const editingCategory = ref<Category | null>(null)
 const submitting = ref(false)
@@ -123,8 +139,9 @@ const formatDate = (dateStr: string) => {
 const loadCategories = async () => {
   loading.value = true
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: currentPage.value, page_size: pageSize.value })
+    categories.value = data.items
+    total.value = data.total
   } catch (e) {
     ElMessage.error('加载分类失败')
   } finally {
@@ -202,6 +219,16 @@ onMounted(loadCategories)
 <style scoped>
 .categories-page {
   padding: 0;
+}
+
+.list-pagination {
+  margin-top: 20px;
+  justify-content: center;
+}
+
+.list-pagination :deep(.el-pagination__total),
+.list-pagination :deep(.el-pagination__sizes) {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .page-header {

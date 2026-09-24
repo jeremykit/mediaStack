@@ -224,9 +224,12 @@ const loadVideos = async () => {
     if (authStore.isLoggedIn && selectedStatus.value) {
       params.status = selectedStatus.value
     }
+    // 首页展示更多视频，超出可视范围时支持向下滚动
+    params.page = 1
+    params.page_size = 100
 
     const { data } = await videosApi.list(params)
-    videos.value = data
+    videos.value = data.items
   } catch (e) {
     console.error('Failed to load videos', e)
   } finally {
@@ -236,8 +239,8 @@ const loadVideos = async () => {
 
 const loadCategories = async () => {
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: 1, page_size: 100 })
+    categories.value = data.items
   } catch (e) {
     console.error('Failed to load categories', e)
   }
@@ -245,8 +248,8 @@ const loadCategories = async () => {
 
 const loadTags = async () => {
   try {
-    const { data } = await tagsApi.list()
-    tags.value = data
+    const { data } = await tagsApi.list({ page: 1, page_size: 100 })
+    tags.value = data.items
   } catch (e) {
     console.error('Failed to load tags', e)
   }
@@ -273,6 +276,20 @@ onMounted(() => {
   background: linear-gradient(135deg, #FFF5F7 0%, #FFF9E6 50%, #F0F9FF 100%);
   /* 使用系统字体，无需加载外部资源 */
   font-family: var(--font-home);
+}
+
+/* 首页支持页面滚动：当视频条目过多时可向下滚动 */
+:global(html:has(.home-page)),
+:global(body:has(.home-page)) {
+  height: auto !important;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: auto;
+}
+
+:global(#app:has(.home-page)) {
+  min-height: 100%;
 }
 
 /* Hero Section */

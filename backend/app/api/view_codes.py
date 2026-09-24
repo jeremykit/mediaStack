@@ -1,7 +1,7 @@
 """View code management API routes."""
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from typing import List
 from datetime import datetime, timezone
@@ -13,24 +13,32 @@ from app.schemas.view_code import (
     ViewCodeCreate, ViewCodeUpdate, ViewCodeResponse,
     ViewCodeVerifyRequest, ViewCodeVerifyResponse
 )
+from app.schemas.page import PageResponse
 
 router = APIRouter(prefix="/api/view-codes", tags=["view-codes"])
 
 
-@router.get("", response_model=List[ViewCodeResponse])
+@router.get("", response_model=PageResponse[ViewCodeResponse])
 async def get_view_codes(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     _: Admin = Depends(get_current_user)
 ):
-    """Get all view codes."""
+    """Get all view codes (paginated)."""
+    total_result = await db.execute(select(func.count(ViewCode.id)))
+    total = total_result.scalar() or 0
+
     result = await db.execute(
         select(ViewCode)
         .options(selectinload(ViewCode.categories))
         .order_by(ViewCode.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     view_codes = result.scalars().all()
 
-    return [
+    items = [
         ViewCodeResponse(
             id=vc.id,
             code=vc.code,
@@ -42,6 +50,15 @@ async def get_view_codes(
         )
         for vc in view_codes
     ]
+
+    from math import ceil
+    return PageResponse[ViewCodeResponse](
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 0,
+    )
 
 
 @router.post("", response_model=ViewCodeResponse, status_code=status.HTTP_201_CREATED)

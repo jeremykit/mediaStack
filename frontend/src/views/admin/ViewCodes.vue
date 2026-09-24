@@ -120,6 +120,19 @@
       </div>
     </div>
 
+    <!-- Pagination -->
+    <el-pagination
+      class="list-pagination"
+      background
+      layout="total, sizes, prev, pager, next, jumper"
+      :total="total"
+      v-model:current-page="currentPage"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 15, 30, 50]"
+      @current-change="loadViewCodes"
+      @size-change="loadViewCodes"
+    />
+
     <!-- Add/Edit Dialog -->
     <el-dialog
       v-model="showDialog"
@@ -184,6 +197,9 @@ import { categoriesApi, type Category } from '../../api/categories'
 const viewCodes = ref<ViewCode[]>([])
 const categories = ref<Category[]>([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
+const total = ref(0)
 const showAddDialog = ref(false)
 const editingViewCode = ref<ViewCode | null>(null)
 const submitting = ref(false)
@@ -255,8 +271,9 @@ const copyCode = async (code: string) => {
 const loadViewCodes = async () => {
   loading.value = true
   try {
-    const { data } = await viewCodesApi.list()
-    viewCodes.value = data
+    const { data } = await viewCodesApi.list({ page: currentPage.value, page_size: pageSize.value })
+    viewCodes.value = data.items
+    total.value = data.total
   } catch (e) {
     ElMessage.error('加载观看码失败')
   } finally {
@@ -266,8 +283,8 @@ const loadViewCodes = async () => {
 
 const loadCategories = async () => {
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: 1, page_size: 100 })
+    categories.value = data.items
   } catch (e) {
     console.error('Failed to load categories', e)
   }
@@ -365,6 +382,16 @@ onUnmounted(() => {
 <style scoped>
 .view-codes-page {
   padding: 0;
+}
+
+.list-pagination {
+  margin-top: 20px;
+  justify-content: center;
+}
+
+.list-pagination :deep(.el-pagination__total),
+.list-pagination :deep(.el-pagination__sizes) {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .page-header {

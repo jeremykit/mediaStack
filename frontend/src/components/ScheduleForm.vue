@@ -59,7 +59,7 @@ const rules: FormRules = {
 watch(() => props.modelValue, async (val) => {
   visible.value = val
   if (val) {
-    try { sources.value = (await sourcesApi.list()).data } catch {}
+    try { sources.value = (await sourcesApi.list({ page: 1, page_size: 100 })).data.items } catch {}
     if (props.schedule) {
       isEdit.value = true
       // 只复制需要的字段，避免发送额外的字段到后端

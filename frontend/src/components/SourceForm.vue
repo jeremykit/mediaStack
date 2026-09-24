@@ -136,8 +136,8 @@ const handleSubmit = async () => {
 
 const loadCategories = async () => {
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: 1, page_size: 100 })
+    categories.value = data.items
   } catch (e) {
     console.error('Failed to load categories', e)
   }

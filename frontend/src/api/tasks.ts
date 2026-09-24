@@ -1,4 +1,5 @@
 import api from './index'
+import type { Page } from './pagination'
 
 export interface Task {
   id: number
@@ -17,7 +18,8 @@ export interface Task {
 }
 
 export const tasksApi = {
-  list: () => api.get<Task[]>('/tasks'),
+  list: (params?: { page?: number; page_size?: number }) =>
+    api.get<Page<Task>>('/tasks', { params }),
   get: (id: number) => api.get<Task>(`/tasks/${id}`),
   startRecording: (sourceId: number) => api.post<Task>(`/sources/${sourceId}/record/start`),
   stopRecording: (sourceId: number) => api.post<Task>(`/sources/${sourceId}/record/stop`),

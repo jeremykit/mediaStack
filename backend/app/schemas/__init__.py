@@ -4,6 +4,7 @@ from app.schemas.task import TaskResponse, TaskWithSourceResponse
 from app.schemas.schedule import ScheduleCreate, ScheduleUpdate, ScheduleResponse, ScheduleWithSourceResponse
 from app.schemas.video import VideoUpdate, VideoResponse, VideoPlayResponse
 from app.schemas.system import SystemStatusResponse
+from app.schemas.page import PageResponse
 
 __all__ = [
     "LoginRequest", "TokenResponse", "AdminResponse",

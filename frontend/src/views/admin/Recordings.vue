@@ -211,6 +211,19 @@
       </div>
     </div>
 
+    <!-- Pagination -->
+    <el-pagination
+      class="list-pagination"
+      background
+      layout="total, sizes, prev, pager, next, jumper"
+      :total="total"
+      v-model:current-page="currentPage"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 15, 30, 50]"
+      @current-change="loadVideos"
+      @size-change="loadVideos"
+    />
+
     <!-- Edit Dialog -->
     <el-dialog v-model="showEditDialog" title="编辑视频" width="800px" top="5vh" :class="{ 'mobile-dialog': isMobile }">
       <el-tabs v-model="editActiveTab">
@@ -445,6 +458,9 @@ const allVideos = ref<Video[]>([])
 const categories = ref<Category[]>([])
 const tags = ref<Tag[]>([])
 const loading = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
+const total = ref(0)
 const showEditDialog = ref(false)
 const saving = ref(false)
 const editingVideo = ref<Video | null>(null)
@@ -496,8 +512,9 @@ const mobileTabs = computed(() => [
 const loadVideos = async () => {
   loading.value = true
   try {
-    const { data } = await videosApi.list()
-    allVideos.value = data
+    const { data } = await videosApi.list({ page: currentPage.value, page_size: pageSize.value })
+    allVideos.value = data.items
+    total.value = data.total
     filterVideos()
   } catch {
     ElMessage.error('加载失败')
@@ -521,8 +538,8 @@ const handleTabChange = () => {
 
 const loadCategories = async () => {
   try {
-    const { data } = await categoriesApi.list()
-    categories.value = data
+    const { data } = await categoriesApi.list({ page: 1, page_size: 100 })
+    categories.value = data.items
   } catch (e) {
     console.error('Failed to load categories', e)
   }
@@ -530,8 +547,8 @@ const loadCategories = async () => {
 
 const loadTags = async () => {
   try {
-    const { data } = await tagsApi.list()
-    tags.value = data
+    const { data } = await tagsApi.list({ page: 1, page_size: 100 })
+    tags.value = data.items
   } catch (e) {
     console.error('Failed to load tags', e)
   }
@@ -838,6 +855,16 @@ onUnmounted(() => {
 <style scoped>
 .recordings-page {
   padding: 0;
+}
+
+.list-pagination {
+  margin-top: 20px;
+  justify-content: center;
+}
+
+.list-pagination :deep(.el-pagination__total),
+.list-pagination :deep(.el-pagination__sizes) {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .page-header {

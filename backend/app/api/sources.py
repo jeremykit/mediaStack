@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
@@ -14,6 +14,7 @@ from app.schemas.source import (
     BulkUpdateCategoryRequest, BulkUpdateCategoryResponse,
     CloudProviderCallback, CallbackResponse
 )
+from app.schemas.page import PageResponse
 from app.api.deps import get_current_user
 from app.services.stream_checker import check_stream_status
 
@@ -29,16 +30,24 @@ if not logger.handlers:
 router = APIRouter(prefix="/api/sources", tags=["sources"])
 
 
-@router.get("", response_model=List[SourceResponse])
+@router.get("", response_model=PageResponse[SourceResponse])
 async def list_sources(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: Admin = Depends(get_current_user)
 ):
+    # Total count
+    total_result = await db.execute(select(func.count(LiveSource.id)))
+    total = total_result.scalar() or 0
+
     result = await db.execute(
         select(LiveSource, RecordTask)
         .outerjoin(RecordTask, (RecordTask.source_id == LiveSource.id) & (RecordTask.status == TaskStatus.recording))
         .options(selectinload(LiveSource.category))
         .order_by(LiveSource.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
 
     sources_with_tasks = result.all()
@@ -60,7 +69,14 @@ async def list_sources(
         }
         response.append(source_dict)
 
-    return response
+    from math import ceil
+    return PageResponse[SourceResponse](
+        items=response,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 0,
+    )
 
 
 @router.post("", response_model=SourceResponse, status_code=status.HTTP_201_CREATED)
