@@ -23,5 +23,6 @@ export const tasksApi = {
   get: (id: number) => api.get<Task>(`/tasks/${id}`),
   startRecording: (sourceId: number) => api.post<Task>(`/sources/${sourceId}/record/start`),
   stopRecording: (sourceId: number) => api.post<Task>(`/sources/${sourceId}/record/stop`),
+  repair: (id: number) => api.post<Task>(`/tasks/${id}/repair`),
   delete: (id: number) => api.delete(`/tasks/${id}`)
 }

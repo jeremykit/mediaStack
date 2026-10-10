@@ -18,7 +18,7 @@ services:
 
   mediastack-server:
     image: mediastack-backend:latest
-    command: python -u -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level info
+    command: python -u -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level info --timeout-graceful-shutdown 180
     expose:
       - 8000
     volumes:
@@ -33,6 +33,10 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
     restart: unless-stopped
+    # Give the application enough time to finalize running recordings on stop/restart
+    # (RecorderService.shutdown_all waits up to RECORD_STOP_TIMEOUT seconds).
+    init: true
+    stop_grace_period: 3m
     networks:
       - jitsi-docker-jitsi-meet_meet.jitsi
 

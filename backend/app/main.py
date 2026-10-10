@@ -17,6 +17,8 @@ from app.config import settings
 from app.database import init_db, async_session, ensure_default_category
 from app.api import auth, sources, tasks, schedules, videos, system, categories, tags, view_codes, upload, video_extensions, audio, thumbnail, video_trim, websocket, dashboard
 from app.services.scheduler import init_scheduler, shutdown_scheduler
+from app.services.recorder import RecorderService
+from app.services.reconciler import reconcile_recordings
 from app.services.status_monitor import status_monitor
 from app.init_admin import create_initial_admin
 
@@ -54,6 +56,9 @@ async def lifespan(app: FastAPI):
     # Create thumbnails directory for video thumbnails
     (settings.storage_path / "thumbnails").mkdir(parents=True, exist_ok=True)
 
+    # Create directory for per-task FFmpeg recording logs
+    settings.record_log_dir.mkdir(parents=True, exist_ok=True)
+
     # Create database directory BEFORE running migrations
     db_path = Path(settings.database_url.replace("sqlite+aiosqlite:///", ""))
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,8 +72,16 @@ async def lifespan(app: FastAPI):
     await ensure_default_category()
     await init_scheduler()
     await status_monitor.start(async_session)
+
+    # Mark tasks that a previous process left pending/recording: their FFmpeg process died
+    # with the server, so they would block new recordings for that source forever.
+    async with async_session() as db:
+        await reconcile_recordings(db)
     yield
     # Shutdown
+    # Finalize running recordings first, otherwise FFmpeg is killed mid-write and the
+    # recording is left without its index (unplayable).
+    await RecorderService.shutdown_all()
     await status_monitor.stop()
     shutdown_scheduler()
 

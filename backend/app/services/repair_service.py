@@ -1,0 +1,205 @@
+"""Rebuild a missing MP4 index (moov) with untrunc.
+
+A recording killed before FFmpeg wrote its index keeps all of its media data in `mdat`
+but cannot be played (ffmpeg reports "moov atom not found"). untrunc
+(https://github.com/anthwlock/untrunc) rebuilds the index by matching the damaged file
+against a reference recording of the same source.
+
+The damaged file is never modified: the repaired copy is written next to it with a
+`_fixed` suffix, verified with ffprobe, and only then is the database updated.
+"""
+import asyncio
+import logging
+import shlex
+import shutil
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models import RecordTask, TaskStatus, VideoFile, VideoStatus
+from app.services import media_probe
+
+logger = logging.getLogger(__name__)
+
+# untrunc rescans the whole mdat and can take minutes on a long recording.
+REPAIR_TIMEOUT = 3600.0
+
+# Task ids with a repair currently running (in-process guard against double starts).
+_repairing: set[int] = set()
+
+
+def is_repairing(task_id: int) -> bool:
+    return task_id in _repairing
+
+
+@dataclass
+class RepairResult:
+    ok: bool
+    message: str
+    output: Optional[Path] = None
+    duration: Optional[int] = None
+
+
+def find_untrunc() -> Optional[str]:
+    """Locate the untrunc executable (configured path first, then $PATH)."""
+    if settings.untrunc_bin:
+        candidate = Path(settings.untrunc_bin)
+        if candidate.exists():
+            return str(candidate)
+        logger.warning("configured untrunc binary does not exist: %s", settings.untrunc_bin)
+    return shutil.which("untrunc")
+
+
+def fixed_path_for(broken: Path) -> Path:
+    return broken.with_name(f"{broken.stem}_fixed{broken.suffix}")
+
+
+def _same_directory(output: Path, broken: Path) -> bool:
+    try:
+        return output.resolve().parent == broken.resolve().parent
+    except OSError:
+        return False
+
+
+async def choose_reference(
+    db: AsyncSession, source_id: Optional[int], broken: Path, limit: int = 20
+) -> Optional[Path]:
+    """Pick another playable recording of the same source to use as untrunc reference."""
+    query = select(RecordTask).where(RecordTask.file_path.is_not(None))
+    if source_id is not None:
+        query = query.where(RecordTask.source_id == source_id)
+    query = query.order_by(RecordTask.id.desc()).limit(limit)
+
+    result = await db.execute(query)
+    for task in result.scalars().all():
+        candidate = Path(task.file_path)
+        if candidate == broken or not candidate.exists():
+            continue
+        if not media_probe.has_index(candidate):
+            continue
+        info = await media_probe.probe(candidate)
+        if info.ok:
+            return candidate
+    return None
+
+
+async def repair_file(
+    broken: Path,
+    reference: Path,
+    output: Optional[Path] = None,
+    extra_args: Optional[list] = None,
+    allow_outside: bool = False,
+) -> RepairResult:
+    """Run untrunc and verify the repaired file. Never touches `broken`."""
+    binary = find_untrunc()
+    if not binary:
+        return RepairResult(False, "untrunc binary not found (set UNTRUNC_BIN or install untrunc)")
+
+    broken = broken.resolve()
+    reference = reference.resolve()
+    output = (output or fixed_path_for(broken)).resolve()
+
+    if not broken.exists():
+        return RepairResult(False, f"damaged file not found: {broken}")
+    if not reference.exists():
+        return RepairResult(False, f"reference file not found: {reference}")
+    if output == broken:
+        return RepairResult(False, "refusing to overwrite the damaged file")
+    if not allow_outside and not _same_directory(output, broken):
+        return RepairResult(False, f"output must be written next to the damaged file ({broken.parent})")
+
+    args = shlex.split(settings.untrunc_args or "") if extra_args is None else extra_args
+    cmd = [binary, "-n", *args, "-dst", str(output), str(reference), str(broken)]
+    logger.info("repairing %s with reference %s", broken, reference)
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        )
+    except OSError as exc:
+        return RepairResult(False, f"cannot run untrunc: {exc}")
+
+    try:
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=REPAIR_TIMEOUT)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        return RepairResult(False, f"untrunc timed out after {REPAIR_TIMEOUT:.0f}s")
+
+    tail = "\n".join(stdout.decode(errors="replace").splitlines()[-5:])
+    if process.returncode != 0:
+        return RepairResult(False, f"untrunc failed (exit code {process.returncode}): {tail}")
+    if not output.exists():
+        return RepairResult(False, f"untrunc did not produce {output}: {tail}")
+
+    info = await media_probe.probe(output)
+    if not info.ok:
+        return RepairResult(False, f"repaired file is still unplayable: {info.error}")
+
+    return RepairResult(True, f"repaired ({info.duration or 0}s)", output=output, duration=info.duration)
+
+
+async def repair_task(task_id: int, reference: Optional[Path] = None) -> RepairResult:
+    """Repair the file of one recording task and persist the outcome."""
+    from app.database import async_session
+
+    if task_id in _repairing:
+        return RepairResult(False, f"repair for task {task_id} is already running")
+    _repairing.add(task_id)
+    try:
+        return await _repair_task(task_id, reference)
+    finally:
+        _repairing.discard(task_id)
+
+
+async def _repair_task(task_id: int, reference: Optional[Path] = None) -> RepairResult:
+    from app.database import async_session
+
+    async with async_session() as db:
+        result = await db.execute(select(RecordTask).where(RecordTask.id == task_id))
+        task = result.scalar_one_or_none()
+        if not task:
+            return RepairResult(False, f"task {task_id} not found")
+        if not task.file_path:
+            return RepairResult(False, f"task {task_id} has no file path")
+
+        broken = Path(task.file_path)
+        reference = reference or await choose_reference(db, task.source_id, broken)
+        if not reference:
+            return RepairResult(
+                False,
+                "no playable reference recording found for this source; pass one explicitly",
+            )
+
+        outcome = await repair_file(broken, reference)
+        if not outcome.ok:
+            task.error_message = f"repair failed: {outcome.message}"
+            await db.commit()
+            return outcome
+
+        output = outcome.output
+        task.status = TaskStatus.completed
+        task.file_size = output.stat().st_size
+        task.duration = outcome.duration
+        task.ended_at = task.ended_at or datetime.now()
+        task.error_message = (
+            f"index rebuilt with untrunc (reference: {Path(reference).name}); "
+            f"repaired file: {output.name}; damaged original kept"
+        )
+
+        video_result = await db.execute(select(VideoFile).where(VideoFile.task_id == task.id))
+        video = video_result.scalar_one_or_none()
+        if video:
+            video.file_path = str(output)
+            video.file_size = task.file_size
+            video.duration = task.duration
+            if video.status == VideoStatus.offline:
+                video.status = VideoStatus.pending
+
+        await db.commit()
+        return outcome

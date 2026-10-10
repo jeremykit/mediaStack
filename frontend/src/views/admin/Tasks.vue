@@ -31,7 +31,13 @@
       <el-table-column prop="file_size" label="文件大小" width="120">
         <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
       </el-table-column>
-      <el-table-column label="操作" fixed="right" width="120">
+      <el-table-column prop="error_message" label="错误信息" min-width="200" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.error_message" class="error-text">{{ row.error_message }}</span>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" fixed="right" width="170">
         <template #default="{ row }">
           <el-button
             v-if="row.status === 'recording'"
@@ -40,14 +46,23 @@
             @click="handleStop(row)"
             :loading="row.stopping"
           >停止</el-button>
-          <el-button
-            v-else
-            size="small"
-            type="danger"
-            @click="handleDelete(row)"
-            :loading="row.deleting"
-            link
-          >删除</el-button>
+          <template v-else>
+            <el-button
+              v-if="row.status === 'failed' || row.status === 'interrupted'"
+              size="small"
+              type="primary"
+              link
+              @click="handleRepair(row)"
+              :loading="row.repairing"
+            >修复</el-button>
+            <el-button
+              size="small"
+              type="danger"
+              @click="handleDelete(row)"
+              :loading="row.deleting"
+              link
+            >删除</el-button>
+          </template>
         </template>
       </el-table-column>
     </el-table>
@@ -92,6 +107,11 @@
           <span class="task-card-value">{{ formatSize(task.file_size) }}</span>
         </div>
 
+        <div class="task-card-row" v-if="task.error_message">
+          <span class="task-card-label">错误</span>
+          <span class="task-card-value error-text">{{ task.error_message }}</span>
+        </div>
+
         <div class="task-card-actions">
           <el-button
             v-if="task.status === 'recording'"
@@ -101,14 +121,23 @@
             :loading="task.stopping"
             style="width: 100%"
           >停止录制</el-button>
-          <el-button
-            v-else
-            type="danger"
-            size="small"
-            @click="handleDelete(task)"
-            :loading="task.deleting"
-            style="width: 100%"
-          >删除</el-button>
+          <template v-else>
+            <el-button
+              v-if="task.status === 'failed' || task.status === 'interrupted'"
+              type="primary"
+              size="small"
+              @click="handleRepair(task)"
+              :loading="task.repairing"
+              style="width: 100%; margin-bottom: 8px"
+            >尝试修复</el-button>
+            <el-button
+              type="danger"
+              size="small"
+              @click="handleDelete(task)"
+              :loading="task.deleting"
+              style="width: 100%"
+            >删除</el-button>
+          </template>
         </div>
       </div>
 
@@ -137,7 +166,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tasksApi, type Task } from '../../api/tasks'
 
-const tasks = ref<(Task & { stopping?: boolean; deleting?: boolean })[]>([])
+const tasks = ref<(Task & { stopping?: boolean; deleting?: boolean; repairing?: boolean })[]>([])
 const loading = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(15)
@@ -161,12 +190,35 @@ const handleStop = async (row: Task & { stopping?: boolean }) => {
   row.stopping = true
   try {
     await tasksApi.stopRecording(row.source_id)
-    ElMessage.success('已停止录制')
+    ElMessage.success('已请求停止录制，正在收尾（稍后可在任务列表查看结果）')
     loadTasks()
   } catch (e: any) {
     ElMessage.error(e.response?.data?.detail || '停止失败')
   } finally {
     row.stopping = false
+  }
+}
+
+const handleRepair = async (row: Task & { repairing?: boolean }) => {
+  try {
+    await ElMessageBox.confirm(
+      `将使用 untrunc + 同源参考录制重建索引，原文件不会被修改（耗时可能较长）。确定修复任务 ${row.id} 吗？`,
+      '确认修复',
+      { confirmButtonText: '开始修复', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
+  row.repairing = true
+  try {
+    await tasksApi.repair(row.id)
+    ElMessage.success('修复已在后台开始，稍后刷新查看结果')
+    loadTasks()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || '发起修复失败')
+  } finally {
+    row.repairing = false
   }
 }
 
@@ -490,5 +542,11 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
     padding-top: 12px;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
+}
+
+.error-text {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  word-break: break-all;
 }
 </style>

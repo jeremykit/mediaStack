@@ -384,7 +384,7 @@ const handleStopRecording = async (row: SourceWithCheckStatus) => {
   row.stopping = true
   try {
     await tasksApi.stopRecording(row.id)
-    ElMessage.success('已停止录制')
+    ElMessage.success('已请求停止录制，正在收尾（稍后可在任务列表查看结果）')
     await loadSources()
   } catch (e: any) {
     if (!e?.__handled && e?.code !== 'ERR_CANCELED') {

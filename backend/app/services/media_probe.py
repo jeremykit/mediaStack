@@ -1,0 +1,109 @@
+"""Shared ffprobe helpers for recording, reconciliation and repair flows.
+
+`has_index()` is the cheap check (a few KB read from head/tail) used to spot files that
+were interrupted before FFmpeg wrote its index; `probe()` is the accurate ffprobe based
+check used when a task or a publish action is about to trust a file.
+"""
+import asyncio
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+PROBE_TIMEOUT = 20.0
+
+# Progressive MP4 keeps its index in `moov`, fragmented MP4 in `moov` + one `moof` per fragment.
+INDEX_BOXES = (b"moov", b"moof")
+HEAD_BYTES = 1 << 20  # 1 MB - covers ftyp/moov/moof of a faststart or fragmented file
+TAIL_BYTES = 8 << 20  # 8 MB - covers a moov written at the end of a progressive file
+
+
+@dataclass
+class MediaInfo:
+    ok: bool
+    duration: Optional[int] = None
+    has_video: bool = False
+    has_audio: bool = False
+    error: Optional[str] = None
+
+
+def has_index(path: Path) -> bool:
+    """Cheap guess whether the file carries an index (moov at head/tail, or moof fragments)."""
+    try:
+        size = path.stat().st_size
+        if size == 0:
+            return False
+        with open(path, "rb") as handle:
+            head = handle.read(min(HEAD_BYTES, size))
+            if any(box in head for box in INDEX_BOXES):
+                return True
+            if size > HEAD_BYTES:
+                handle.seek(max(size - TAIL_BYTES, 0))
+                return b"moov" in handle.read()
+        return False
+    except OSError as exc:
+        logger.warning("cannot inspect %s: %s", path, exc)
+        return False
+
+
+async def probe(path: Optional[Path], timeout: float = PROBE_TIMEOUT) -> MediaInfo:
+    """Run ffprobe and report whether the file is playable media."""
+    if path is None:
+        return MediaInfo(ok=False, error="no file path recorded")
+    if not path.exists():
+        return MediaInfo(ok=False, error="file not found")
+
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration",
+        "-show_entries", "stream=codec_type",
+        "-of", "json",
+        str(path),
+    ]
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+    except OSError as exc:
+        return MediaInfo(ok=False, error=f"cannot run ffprobe: {exc}")
+
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        return MediaInfo(ok=False, error=f"ffprobe timed out after {timeout:.0f}s")
+
+    if process.returncode != 0:
+        lines = [line for line in stderr.decode(errors="replace").splitlines() if line.strip()]
+        detail = lines[-1].strip() if lines else f"ffprobe exit code {process.returncode}"
+        return MediaInfo(ok=False, error=detail)
+
+    try:
+        payload = json.loads(stdout.decode(errors="replace") or "{}")
+    except json.JSONDecodeError:
+        return MediaInfo(ok=False, error="ffprobe returned invalid JSON")
+
+    streams = payload.get("streams") or []
+    has_video = any(stream.get("codec_type") == "video" for stream in streams)
+    has_audio = any(stream.get("codec_type") == "audio" for stream in streams)
+
+    duration = None
+    raw_duration = (payload.get("format") or {}).get("duration")
+    if raw_duration not in (None, "N/A"):
+        try:
+            duration = int(float(raw_duration))
+        except (TypeError, ValueError):
+            duration = None
+
+    if not streams:
+        return MediaInfo(ok=False, duration=duration, error="no stream found (index missing?)")
+    if not (has_video or has_audio):
+        return MediaInfo(ok=False, duration=duration, has_video=has_video, has_audio=has_audio,
+                         error="no audio or video stream found")
+
+    return MediaInfo(ok=True, duration=duration, has_video=has_video, has_audio=has_audio)

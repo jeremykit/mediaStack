@@ -3,6 +3,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, func, distinct
 from sqlalchemy.orm import selectinload
+from pathlib import Path
 from typing import List, Optional
 from datetime import datetime
 import os
@@ -20,6 +21,7 @@ from app.schemas.tag import TagListResponse
 from app.schemas.page import PageResponse
 from app.api.deps import get_current_user, get_current_user_optional
 from app.config import settings
+from app.services import media_probe
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
@@ -201,7 +203,8 @@ async def batch_publish_videos(
 
     for video_id in data.video_ids:
         video = videos.get(video_id)
-        if video:
+        # Cheap index check: a file with neither moov nor moof can never be played.
+        if video and media_probe.has_index(Path(video.file_path)):
             video.status = VideoStatus.published
             video.reviewed_at = datetime.now()
             video.reviewed_by = current_user.id
@@ -383,6 +386,17 @@ async def publish_video(
     video = result.scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
+
+    # A recording whose file has no index (interrupted before finalize) would play as a
+    # black screen, so refuse to publish it until it has been repaired.
+    info = await media_probe.probe(Path(video.file_path))
+    if not info.ok:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文件不可播放（{info.error}），请先修复后再发布"
+        )
+    if video.duration != info.duration:
+        video.duration = info.duration
 
     video.status = VideoStatus.published
     video.reviewed_at = datetime.now()

@@ -12,6 +12,20 @@ MediaStack is a live streaming recording and video-on-demand (VOD) system. It su
 - Media Processing: FFmpeg (recording, audio extraction)
 - VOD Delivery: nginx-vod-module (MP4 to HLS conversion)
 
+<!-- graphify-rules-start (managed by `graphify init`) -->
+## Use Graphify before grep
+
+This repository is indexed by Graphify: a code graph over its call, dependency, and test structure, exposed through a connected Graphify MCP server. Before reaching for grep or reading files, use the Graphify tools your MCP client lists (their exact names and descriptions are in the server's tool list) for what the graph knows and a text search does not:
+
+- find where a symbol, function, or class is defined (instead of grepping for it)
+- understand how something works, or where a behavior is handled
+- find who calls a function, or what it calls
+- see what a change affects (its blast radius) and which tests cover it
+- map a file's dependencies and dependents
+
+Fall back to grep or file reads only for what the graph does not model: literal string or comment matches, non-indexed files, or reading a file you have already located. If no Graphify tools are listed, check the MCP server connection.
+<!-- graphify-rules-end -->
+
 ## Development Commands
 
 ### Backend
@@ -124,10 +138,14 @@ Access the application at `http://localhost`.
 ## Important Implementation Details
 
 **FFmpeg Recording:**
-- Command: `ffmpeg -y -i <url> -c copy -f mp4 -movflags +faststart <output>`
-- Process management in `RecorderService._processes` dict (task_id -> Process)
-- Graceful shutdown: SIGTERM with 5s timeout, then SIGKILL
+- Command is built by `RecorderService._build_command()`: `ffmpeg -nostdin -rw_timeout <RECORD_IO_TIMEOUT_US> -i <url> -c copy -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration <RECORD_FRAGMENT_DURATION_US> -min_frag_duration <half of it> <output>`
+- Recordings are **fragmented MP4**: the index (`moov`) is written up front and every fragment carries its own index, so a recording whose FFmpeg process is killed mid-write stays playable (worst case the last fragment). A plain MP4 only becomes playable after FFmpeg exits and writes `moov`; that is why `+faststart` is no longer used for recording (it also adds a full-file rewrite on exit).
+- Set `RECORD_FRAGMENTED_MP4=false` to fall back to the legacy `-movflags +faststart` mode (interruption then leaves a file without `moov`, repairable only with untrunc + a reference file).
+- Process management in `RecorderService._processes` / `_tasks` (task_id -> Process / asyncio task)
+- Graceful shutdown: SIGTERM, wait `RECORD_STOP_TIMEOUT` (default 120s) for FFmpeg to finalize, then SIGKILL. `RecorderService.shutdown_all()` runs from the FastAPI lifespan shutdown so deploys/restarts finalize recordings instead of leaving them without an index.
+- Per-task FFmpeg log: `<RECORD_LOG_DIR>/record_<task_id>.log` (full stderr); the last 500 characters are also stored in `record_tasks.error_message`
 - Duration extraction via ffprobe after recording completes
+- `docker compose exec -T mediastack-server python scripts/active_recordings.py [--stop]` lists/stops running recordings; the deploy scripts run it before `docker compose down`
 
 **Task Status Flow:**
 - `pending` → `recording` → `completed`/`failed`/`interrupted`
@@ -173,8 +191,8 @@ Access the application at `http://localhost`.
 
 **Modifying Recording Logic:**
 - Core logic in `RecorderService` class (`app/services/recorder.py`)
-- FFmpeg command construction in `_run_ffmpeg()` method
-- Process lifecycle management in `start_recording()` and `stop_recording()`
+- FFmpeg command construction in `_build_command()`
+- Process lifecycle management in `start_recording()`, `stop_recording()` and `shutdown_all()`
 
 ## Testing
 
