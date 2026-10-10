@@ -147,6 +147,15 @@ Access the application at `http://localhost`.
 - Duration extraction via ffprobe after recording completes
 - `docker compose exec -T mediastack-server python scripts/active_recordings.py [--stop]` lists/stops running recordings; the deploy scripts run it before `docker compose down`
 
+**Recording Integrity & Repair:**
+- `app/services/media_probe.py`: `has_index()` is the cheap structural check (reads 1 MB from the head / 8 MB from the tail looking for `moov`/`moof`); `probe()` runs ffprobe and reports duration + video/audio tracks. Use them whenever a file is about to be trusted.
+- A `VideoFile` row is only created when `probe()` succeeds; an unplayable recording keeps its file on disk and gets a `- repair required` note appended to `record_tasks.error_message`.
+- `app/services/reconciler.py` runs `reconcile_recordings(db)` at startup: tasks left `pending`/`recording` by a killed process become `interrupted` (otherwise `start_recording` would refuse that source forever), their output is probed, and unplayable videos are set to `offline` so they leave the VOD catalogue.
+- `app/services/repair_service.py` + `backend/scripts/repair_moov.py` rebuild a missing `moov` with [untrunc](https://github.com/anthwlock/untrunc) against a reference recording of the same source. The damaged file is never modified: the repaired copy is written as `<name>_fixed.mp4`, verified with ffprobe, and only then are the task/video rows updated.
+- Repair entry points: `POST /api/tasks/{id}/repair` (background job - untrunc rescans the whole file) and the 修复/尝试修复 button in the admin task list; `python scripts/repair_moov.py [--task-id N | --broken X --reference Y]` from the CLI.
+- untrunc is **not** installed in the image. Put a Linux build under `./data/tools/` on the host (that directory is mounted at `/app/data`) and set `UNTRUNC_BIN=/app/data/tools/untrunc`; without it the repair endpoint returns an explicit error.
+- Publishing verifies first: `publish_video` calls `probe()` and returns 400 ("请先修复后再发布") when the file has no index, and `batch_publish_videos` filters with `has_index()`.
+
 **Task Status Flow:**
 - `pending` → `recording` → `completed`/`failed`/`interrupted`
 - Status 255 from FFmpeg indicates user interruption (SIGTERM)
@@ -194,6 +203,12 @@ Access the application at `http://localhost`.
 - FFmpeg command construction in `_build_command()`
 - Process lifecycle management in `start_recording()`, `stop_recording()` and `shutdown_all()`
 
+**Repairing a Recording That Has No Index:**
+1. Symptom: the task is `failed`/`interrupted`, `error_message` says "output file is not playable", and ffmpeg reports `moov atom not found`.
+2. Pick a playable recording of the same source as reference (`repair_service.choose_reference()` does this automatically, newest first).
+3. Run the repair: admin task list 修复 button, `POST /api/tasks/{id}/repair`, or `python scripts/repair_moov.py --task-id <id>`.
+4. The result is `<name>_fixed.mp4` next to the damaged file; the original is left untouched. For a task-driven repair the DB is repointed automatically, for a CLI file-mode repair put the file back in place manually (see `docs/plans/2026-10-10-recording-moov-missing-postmortem.md` section 4).
+
 ## Testing
 
 Backend tests use pytest with async support:
@@ -203,6 +218,9 @@ pytest
 ```
 
 Test configuration in `backend/pytest.ini`. Test fixtures in `backend/tests/conftest.py`.
+
+- `tests/test_recorder_command.py` - the FFmpeg command (fragmented flags, no `+faststart`, rollback switch), the free-space guard and the idle watchdog.
+- `tests/test_recording_recovery.py` - `media_probe.has_index()`/`probe()` and `reconcile_recordings()` against real ffmpeg-produced samples; the module skips itself when ffmpeg/ffprobe are unavailable.
 
 ## Security Notes
 

@@ -216,10 +216,11 @@ if process:
 
 ## 6. 验证清单
 
-- [ ] 强杀 FFmpeg（`kill -9`）后，新录制文件仍可正常播放/被 nginx-vod 转 HLS（分片方案）
-- [ ] 非常规停止（容器重启、`docker compose down`、部署）后，文件仍可播，任务状态与实际一致
+- [x] 强杀 FFmpeg（`kill -9`）后新录制文件仍可正常播放（分片方案，本机 ffmpeg 8.1.2 已验证，全片解码 0 错误）
+- [~] 被 nginx-vod 转 HLS 未验证（依赖真实环境，见第 8 节「仍未完成」）
+- [~] 非常规停止（容器重启、`docker compose down`、部署）后的文件可播性与状态一致性：启动对账已由测试覆盖，容器内实际演练未做
 - [ ] 正常停止：时长、音视频同步、封面、音频提取、裁剪、下载均正常
-- [ ] 失败任务不再产生可发布的坏视频；启动对账能清理僵尸任务
+- [x] 失败任务不再产生可发布的坏视频（`probe()` 校验后才登记 + 发布前校验）；启动对账清理僵尸任务（测试覆盖）
 - [ ] 线上坏文件按第 4 节流程恢复并播放验证通过
 
 ## 7. 风险与回滚
@@ -256,10 +257,72 @@ ffmpeg -hide_banner -nostdin -y -loglevel info -rw_timeout 15000000 -i <url> -c 
 
 回滚：把 `RECORD_FRAGMENTED_MP4` 设为 `false` 即回到旧的 `+faststart` 收尾模式，无需改代码。
 
-尚未完成（P1/P2，建议下一步）：
+### P1（校验与对账）
 
-- 启动对账：清理停留在 `pending`/`recording` 的僵尸任务（否则该源无法开始新录制）。
-- 只有 `ffprobe` 校验通过才登记 `VideoFile`，避免坏文件被发布。
-- 断流看门狗：文件连续 N 秒不增长即自动优雅停止。
-- `backend/scripts/repair_moov.py`（untrunc 封装）与"每个 source 保留一份参考录制"。
-- 测试环境验证 nginx-vod 对分片 MP4 的 HLS 播放与拖动。
+| 文件 | 改动 |
+| --- | --- |
+| `backend/app/services/media_probe.py` | 新增：`has_index()` 廉价索引探测（读头部 1 MB / 尾部 8 MB 找 `moov`/`moof`）+ `probe()` ffprobe 校验（时长、video/audio 轨、失败原因） |
+| `backend/app/services/reconciler.py` | 新增：启动对账。把上个进程遗留的 `pending`/`recording` 任务置为 `interrupted`，用 `probe()` 体检输出文件，不可播放的视频置为 `offline`（从 VOD 目录移除） |
+| `backend/app/main.py` | lifespan 启动阶段执行 `reconcile_recordings(db)` |
+| `backend/app/services/recorder.py` | 只有 `probe()` 通过才创建 `VideoFile`；不通过只写 `error_message` 并保留文件待修复。新增磁盘水位检查 `ensure_free_space()`、断流看门狗 `_watch_progress()` |
+| `backend/app/api/videos.py` | 发布前 `probe()` 校验（不可播放返回 400 并提示先修复）；批量发布用 `has_index()` 过滤 |
+
+### P2（修复工具与交付侧）
+
+| 文件 | 改动 |
+| --- | --- |
+| `backend/app/services/repair_service.py` | 新增：`find_untrunc()` / `choose_reference()` / `repair_file()` / `repair_task()`。用 untrunc + 同源参考录制重建 moov，输出 `<name>_fixed.mp4`，**原始文件不改动**，修复后 `probe()` 校验通过才回填 DB（任务 → `completed`，视频 `offline` → `pending`） |
+| `backend/scripts/repair_moov.py` | 新增 CLI：`--task-id` 走数据库，或 `--broken` + `--reference` 纯文件模式 |
+| `backend/app/api/tasks.py` | 新增 `POST /api/tasks/{id}/repair`：后台执行；录制中 / 文件不存在 / 未配置 untrunc / 重复发起均明确拒绝 |
+| `frontend/src/views/admin/Tasks.vue`、`frontend/src/api/tasks.ts` | 任务列表新增「错误信息」列（桌面表格 + 移动卡片），失败/中断任务加「修复 / 尝试修复」按钮 |
+
+### 新增配置（默认值即安全值）
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `RECORD_FRAGMENTED_MP4` | `true` | 分片 MP4；`false` 回退旧的 `+faststart` 收尾模式 |
+| `RECORD_FRAGMENT_DURATION_US` | `4000000` | 目标分片时长，决定强杀时的最大损失 |
+| `RECORD_IO_TIMEOUT_US` | `15000000` | 输入读超时；0 关闭 |
+| `RECORD_STOP_TIMEOUT` | `120` | 停止 / 关停时等待 FFmpeg 收尾的秒数 |
+| `RECORD_IDLE_TIMEOUT` | `120` | 输出连续多久不增长就自动停止（对应「推流已停止」场景）；0 关闭 |
+| `RECORD_IDLE_CHECK_INTERVAL` | `15` | 看门狗检查间隔 |
+| `RECORD_MIN_FREE_MB` | `2048` | 低于该剩余空间拒绝开始录制；0 关闭 |
+| `RECORD_LOG_DIR` | `./data/logs` | 每个任务的 FFmpeg 完整 stderr 日志目录 |
+| `UNTRUNC_BIN` | 空 | untrunc 可执行文件路径；空则查 `PATH`，都找不到则关闭修复功能 |
+| `UNTRUNC_ARGS` | 空 | 额外 untrunc 参数，例如 `-sv` |
+
+### untrunc 的安装（修复功能的前置条件）
+
+镜像里没有 untrunc（`backend/Dockerfile` 只装了 ffmpeg），需要：
+
+1. 在宿主机 `./data/tools/` 放入 Linux 版 untrunc（`./data` 已挂载到容器的 `/app/data`，无需改 `docker-compose.yml`）；
+2. 配置 `UNTRUNC_BIN=/app/data/tools/untrunc` 后 `docker compose up -d`。
+
+未配置时「修复」接口会返回明确错误（不会静默失败）：
+
+```
+未配置 untrunc：设置 UNTRUNC_BIN 或将 untrunc 放入容器 PATH
+```
+
+### 验证记录
+
+| 项目 | 方式 | 结果 |
+| --- | --- | --- |
+| 录制命令 | `backend/tests/test_recorder_command.py`（加载真实 `recorder.py`） | 分片 flags 存在、无 `+faststart`、`-rw_timeout` 可开关、回退开关可用、磁盘水位拦截、看门狗在文件停止增长时 terminate、关闭时不误杀 |
+| 索引探测与启动对账 | `backend/tests/test_recording_recovery.py`（真实 ffmpeg + 内存库） | `has_index` 对 faststart / 分片 / 截断三种样本判断正确；`probe` 正确；对账把僵尸任务置 `interrupted`、坏文件视频置 `offline`、好文件保持 `pending` |
+| 最坏情况（强杀） | 用 `_build_command()` 的真实输出录制 20 秒后 SIGKILL（本机 ffmpeg 8.1.2） | 文件仍可 `ffprobe`（h264 + aac，duration 20.03s），全片解码 0 错误，只丢最后未写完的分片 |
+| 前端 | `npm run build`（`vue-tsc` + `vite build`） | 通过 |
+| nginx-vod 对分片 MP4 的 HLS 起播 / 拖动 / 时长 | 需要真实环境 | **未验证（上线前必做）** |
+
+顺带修复（与本次事故无关，但会挡住部署）：
+
+- `frontend/vite.config.ts` 缺失 `@` 别名：`tsconfig.json` 声明了 `paths: {"@/*": ["./src/*"]}`，但 Vite 侧从未实现，`Dashboard.vue` 等使用 `@/...` 的文件导致 `npm run build` 在干净 HEAD 上就失败（`vue-tsc` 因为读 tsconfig 能过，Rollup 解析不了）。已补 `resolve.alias`，`npm run build` 恢复通过。
+- `backend/requirements.txt` 补 `greenlet`：SQLAlchemy 2.1 起 `greenlet` 只属于 `asyncio` extra，而 `sqlalchemy.ext.asyncio` 导入时强依赖它；`sqlalchemy>=2.0.0` 无上界，重建镜像会装到 2.1.x 并让后端在 import 阶段直接崩。
+
+### 仍未完成
+
+- nginx-vod 对分片 MP4 的 HLS 起播 / 拖动 / 时长验证。若不兼容：设 `RECORD_FRAGMENTED_MP4=false` 回滚，或改走「录制到 MPEG-TS + 停止后转封装 mp4」。
+- 第 4 节的线上恢复流程（把 `_fixed.mp4` 接回原文件名、更新 `record_tasks`/`video_files`、重启 nginx 清 VOD 缓存）尚未执行。
+- 参考录制的可靠性：`choose_reference()` 取该源最近一个**可播放**的录制；若该源从没有成功录制过，需要人工指定 `--reference`。
+- 定时巡检 `data/videos/*.mp4` 是否缺索引（目前只在启动对账和发布时检查）。
+- 长期方案（未做）：录制落到 HLS 分片，或把录制拆成独立 worker，从结构上让录制与 API 生命周期解耦。
