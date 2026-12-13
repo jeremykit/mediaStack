@@ -36,7 +36,9 @@ export interface Video {
 }
 
 export interface VideoPlay {
-  hls_url: string
+  hls_url?: string | null
+  audio_url?: string | null
+  file_type?: 'video' | 'audio'
 }
 
 export interface VideoListParams {

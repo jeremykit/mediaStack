@@ -51,6 +51,19 @@
         <span>{{ formatSize(video.file_size) }}</span>
       </div>
 
+      <!-- Play URL Copy (admin only) -->
+      <div class="play-url-actions" v-if="authStore.isLoggedIn">
+        <el-button
+          class="copy-play-url-btn"
+          type="primary"
+          :icon="CopyDocument"
+          @click="handleCopyPlayUrl"
+        >
+          复制播放地址
+        </el-button>
+        <code class="play-url-text">{{ absolutePlayUrl || '播放地址加载中...' }}</code>
+      </div>
+
       <!-- Description -->
       <div class="description" v-if="video.description">
         <p>{{ video.description }}</p>
@@ -162,7 +175,9 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Download, Headset } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Download, Headset, CopyDocument } from '@element-plus/icons-vue'
+import { useAuthStore } from '../stores/auth'
 import { videosApi, type Video } from '../api/videos'
 import { audioApi, type AudioInfo } from '../api/audio'
 import {
@@ -175,9 +190,22 @@ import VideoPlayer from '../components/VideoPlayer.vue'
 import WaveformPlayer from '../components/WaveformPlayer.vue'
 
 const route = useRoute()
+const authStore = useAuthStore()
 const video = ref<Video | null>(null)
 const playUrl = ref('')
+// Raw playback address returned by the backend (/vod/.../index.m3u8 or /audio/...)
+const streamUrl = ref('')
 const loading = ref(false)
+
+// Absolute playback address suitable for external players
+const absolutePlayUrl = computed(() => {
+  if (!streamUrl.value) return ''
+  try {
+    return new URL(streamUrl.value, window.location.origin).href
+  } catch {
+    return streamUrl.value
+  }
+})
 
 // Audio state
 const audioInfo = ref<AudioInfo | null>(null)
@@ -207,7 +235,8 @@ const loadVideo = async () => {
     video.value = videoRes.data
 
     const playRes = await videosApi.getPlayUrl(id)
-    playUrl.value = playRes.data.hls_url
+    playUrl.value = playRes.data.hls_url ?? ''
+    streamUrl.value = playRes.data.hls_url ?? playRes.data.audio_url ?? ''
 
     videosApi.incrementView(id).catch(() => {})
 
@@ -255,6 +284,41 @@ const loadExtensions = async (videoId: number) => {
 const handleDownloadAudio = () => {
   if (!video.value) return
   window.open(audioDownloadUrl.value, '_blank')
+}
+
+// navigator.clipboard is only available in secure contexts (https / localhost),
+// fall back to a hidden textarea for plain-http deployments.
+const writeToClipboard = async (text: string) => {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  try {
+    if (!document.execCommand('copy')) throw new Error('execCommand copy failed')
+  } finally {
+    document.body.removeChild(textarea)
+  }
+}
+
+const handleCopyPlayUrl = async () => {
+  const url = absolutePlayUrl.value
+  if (!url) {
+    ElMessage.warning('播放地址尚未加载')
+    return
+  }
+  try {
+    await writeToClipboard(url)
+    ElMessage.success('播放地址已复制')
+  } catch (e) {
+    console.error('Failed to copy play url', e)
+    ElMessage.error('复制失败，请手动复制地址')
+  }
 }
 
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN')
@@ -485,5 +549,45 @@ onMounted(loadVideo)
   color: white;
   transform: translateY(-2px);
   box-shadow: 0 4px 16px rgba(255, 107, 157, 0.3);
+}
+
+/* Admin-only play URL copy */
+.play-url-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  background: #FFF5F7;
+  border-radius: 12px;
+}
+
+.video-detail :deep(.el-button.copy-play-url-btn) {
+  display: inline-flex;
+  margin: 0;
+  max-width: none;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #FF6B9D 0%, #FFA06B 100%);
+  border: none;
+  color: white;
+  border-radius: 24px;
+  padding: 10px 20px;
+}
+
+.play-url-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: #888;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-all;
+  user-select: all;
+}
+
+@media (max-width: 768px) {
+  .play-url-actions {
+    padding: 12px;
+  }
 }
 </style>
