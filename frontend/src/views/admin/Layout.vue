@@ -170,9 +170,9 @@
 
       <!-- Page Content -->
       <main class="page-content">
-        <router-view v-slot="{ Component }">
-          <transition name="page-fade" mode="out-in">
-            <component :is="Component" />
+        <router-view v-slot="{ Component, route }">
+          <transition name="page-fade">
+            <component :is="Component" :key="route.path" />
           </transition>
         </router-view>
       </main>
@@ -792,12 +792,18 @@ const currentPageTitle = computed(() => {
 
 .page-fade-enter-from {
   opacity: 0;
-  transform: translateY(20px);
+  transform: translateY(12px);
 }
 
 .page-fade-leave-to {
   opacity: 0;
-  transform: translateY(-20px);
+  transform: translateY(-12px);
+}
+
+.page-fade-leave-active {
+  position: absolute;
+  width: 100%;
+  pointer-events: none;
 }
 
 /* ==================== Mobile Responsive ==================== */

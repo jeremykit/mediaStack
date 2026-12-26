@@ -46,10 +46,11 @@ class ScrollLockManager {
    * Unlock scroll on the document body
    */
   unlock(): void {
+    const wasLocked = this.isLocked()
     this.state.lockCount = Math.max(0, this.state.lockCount - 1)
 
-    // Only remove locks when count reaches zero
-    if (this.state.lockCount === 0 && this.isLocked()) {
+    // Remove locks when the last holder releases
+    if (wasLocked && this.state.lockCount === 0) {
       this.removeLock()
     }
   }
@@ -190,21 +191,28 @@ export function lockWhenElementVisible(selector: string): () => void {
  * Observes for dialog overlays and locks scroll accordingly
  */
 export function setupElementPlusScrollLock(): () => void {
-  let dialogCount = 0
+  let locked = false
+
+  const isVisible = (el: Element): boolean => {
+    const style = window.getComputedStyle(el)
+    // Hidden parent poppers still leave child dropdowns with computed display:block,
+    // so require a non-empty client rect to confirm actual visibility.
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0
+  }
 
   const updateLock = () => {
-    const currentDialogs = document.querySelectorAll('.el-overlay, .el-dialog__wrapper, .el-message-box__wrapper').length
-    const currentPopovers = document.querySelectorAll('.el-select-dropdown, .el-picker__popper, .el-popper').length
+    // Element Plus keeps hidden poppers in the DOM, so count visible overlays only.
+    const overlays = document.querySelectorAll('.el-overlay, .el-dialog__wrapper, .el-message-box__wrapper')
+    const poppers = document.querySelectorAll('.el-select-dropdown, .el-picker__popper, .el-popper')
+    const active = Array.from(overlays).some(isVisible) || Array.from(poppers).some(isVisible)
 
-    const total = currentDialogs + currentPopovers
-
-    if (total > 0 && dialogCount === 0) {
+    if (active && !locked) {
       scrollLock.lock()
-    } else if (total === 0 && dialogCount > 0) {
+      locked = true
+    } else if (!active && locked) {
       scrollLock.unlock()
+      locked = false
     }
-
-    dialogCount = total
   }
 
   // Watch for changes
