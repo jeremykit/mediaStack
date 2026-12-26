@@ -122,6 +122,7 @@ Access the application at `http://localhost`.
 - `src/components/UploadDialog.vue` - chunked upload dialog mounted at the top-right of 视频管理; emits `uploaded` to refresh the list
 - `/admin/upload` is no longer a menu item; the route redirects to `/admin/videos`
 - Both `recorded` and `uploaded` video files can be trimmed (`video_trimmer.py` only checks `file_type == video`)
+- Timestamps come from the backend as naive UTC strings; in the shared list panel format them with `formatBeijingTime()` from `src/utils/datetime.ts` (parses timezone-less values as UTC and renders `Asia/Shanghai`), otherwise browsers show Beijing time - 8h
 
 ### Data Flow
 

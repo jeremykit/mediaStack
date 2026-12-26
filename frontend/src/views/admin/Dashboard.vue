@@ -1,122 +1,85 @@
 <template>
   <div class="dashboard-page">
     <div class="dashboard-header">
-      <h2>仪表盘</h2>
-      <el-button @click="refreshAll" :loading="refreshing" class="refresh-btn">
-        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M4 4V9H4.58152M4.58152 9C6.09566 5.8294 9.37744 3.62921 13.1393 4.09593C17.5488 4.64436 20.8538 8.43238 20.9955 12.8788C21.1518 17.7662 17.1643 21.9235 12.2769 21.9654C7.68865 22.0048 3.77858 18.5878 3.11675 14.1056" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        全局刷新
-      </el-button>
+      <p class="dashboard-subtitle">直播源、录制任务、内容与系统资源实时概览</p>
+      <div class="header-actions">
+        <span class="refresh-hint">每 30 秒自动刷新</span>
+        <el-button @click="refreshAll" :loading="refreshing" class="refresh-btn">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M4 4V9H4.58152M4.58152 9C6.09566 5.8294 9.37744 3.62921 13.1393 4.09593C17.5488 4.64436 20.8538 8.43238 20.9955 12.8788C21.1518 17.7662 17.1643 21.9235 12.2769 21.9654C7.68865 22.0048 3.77858 18.5878 3.11675 14.1056" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          全局刷新
+        </el-button>
+      </div>
     </div>
 
     <!-- Dashboard Grid -->
     <div class="dashboard-grid">
-      <!-- Stats Cards Row -->
-      <el-row :gutter="20">
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon sources">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <circle cx="12" cy="12" r="2" fill="currentColor"/>
-                <path d="M8.5 8.5C9.88071 7.11929 12.1193 7.11929 13.5 8.5M6 6C8.76142 3.23858 13.2386 3.23858 16 6M18.5 8.5C17.1193 7.11929 14.8807 7.11929 13.5 8.5M20 6C17.2386 3.23858 12.7614 3.23858 10 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-            </div>
-            <div class="stat-content">
-              <div class="stat-value">{{ stats.sources }}</div>
-              <div class="stat-label">直播源</div>
-            </div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon tasks">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2"/>
-                <circle cx="12" cy="12" r="4" fill="currentColor"/>
-              </svg>
-            </div>
-            <div class="stat-content">
-              <div class="stat-value">{{ stats.activeTasks }}</div>
-              <div class="stat-label">录制中</div>
-            </div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon videos">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="2" y="6" width="14" height="12" rx="2" stroke="currentColor" stroke-width="2"/>
-                <path d="M16 10L22 7V17L16 14V10Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <div class="stat-content">
-              <div class="stat-value">{{ stats.videos }}</div>
-              <div class="stat-label">视频总数</div>
-            </div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon storage">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M4 10V16C4 17.1046 4.89543 18 6 18H18C19.1046 18 20 17.1046 20 16V10M4 10L9 6H15L20 10M4 10L12 14L20 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <div class="stat-content">
-              <div class="stat-value">{{ stats.storageUsed }}</div>
-              <div class="stat-label">存储使用</div>
-            </div>
-          </div>
-        </el-col>
-      </el-row>
+      <!-- KPI Stats Cards -->
+      <div class="stat-card grid-item span-3">
+        <div class="stat-icon sources">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="12" cy="12" r="2" fill="currentColor"/>
+            <path d="M8.5 8.5C9.88071 7.11929 12.1193 7.11929 13.5 8.5M6 6C8.76142 3.23858 13.2386 3.23858 16 6M18.5 8.5C17.1193 7.11929 14.8807 7.11929 13.5 8.5M20 6C17.2386 3.23858 12.7614 3.23858 10 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="stat-content">
+          <div class="stat-value">{{ stats.sources }}</div>
+          <div class="stat-label">直播源</div>
+        </div>
+      </div>
 
-      <!-- Dashboard Widgets -->
-      <el-row :gutter="20" class="dashboard-widgets">
-        <!-- Source Status Card -->
-        <el-col :span="8">
-          <SourceStatusCard :sources="sourceStats" />
-        </el-col>
+      <div class="stat-card grid-item span-3">
+        <div class="stat-icon tasks">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2"/>
+            <circle cx="12" cy="12" r="4" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="stat-content">
+          <div class="stat-value">{{ stats.activeTasks }}</div>
+          <div class="stat-label">录制中</div>
+        </div>
+      </div>
 
-        <!-- Recording Status Card -->
-        <el-col :span="8">
-          <RecordingCard :tasks="recordingTasks" />
-        </el-col>
+      <div class="stat-card grid-item span-3">
+        <div class="stat-icon videos">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="6" width="14" height="12" rx="2" stroke="currentColor" stroke-width="2"/>
+            <path d="M16 10L22 7V17L16 14V10Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="stat-content">
+          <div class="stat-value">{{ stats.videos }}</div>
+          <div class="stat-label">视频总数</div>
+        </div>
+      </div>
 
-        <!-- Pending Video Card -->
-        <el-col :span="8">
-          <PendingVideoCard :count="pendingVideoCount" />
-        </el-col>
-      </el-row>
+      <div class="stat-card grid-item span-3">
+        <div class="stat-icon storage">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M4 10V16C4 17.1046 4.89543 18 6 18H18C19.1046 18 20 17.1046 20 16V10M4 10L9 6H15L20 10M4 10L12 14L20 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="stat-content">
+          <div class="stat-value">{{ stats.storageUsed }}</div>
+          <div class="stat-label">存储使用</div>
+        </div>
+      </div>
 
-      <el-row :gutter="20" class="dashboard-widgets">
-        <!-- System Resource Card -->
-        <el-col :span="8">
-          <SystemResourceCard :system="systemStats" />
-        </el-col>
+      <!-- Live Operation Status -->
+      <SourceStatusCard class="widget-card grid-item span-4" :sources="sourceStats" />
+      <RecordingCard class="widget-card grid-item span-4" :tasks="recordingTasks" />
+      <PendingVideoCard class="widget-card grid-item span-4" :count="pendingVideoCount" />
 
-        <!-- Storage Card -->
-        <el-col :span="8">
-          <StorageCard :storage="storageStats" />
-        </el-col>
+      <!-- Resource & Statistics -->
+      <SystemResourceCard class="widget-card grid-item span-4" :system="systemStats" />
+      <StorageCard class="widget-card grid-item span-4" :storage="storageStats" />
+      <TrafficCard class="widget-card grid-item span-4" :traffic="trafficStats" />
 
-        <!-- Recent Activity Card -->
-        <el-col :span="8">
-          <RecentActivityCard :tasks="recentTasks" />
-        </el-col>
-      </el-row>
-
-      <el-row :gutter="20" class="dashboard-widgets">
-        <!-- Schedule Card -->
-        <el-col :span="8">
-          <ScheduleCard :schedules="upcomingSchedules" />
-        </el-col>
-
-        <!-- Traffic Card -->
-        <el-col :span="8">
-          <TrafficCard :traffic="trafficStats" />
-        </el-col>
-      </el-row>
+      <!-- Activity Lists -->
+      <RecentActivityCard class="widget-card grid-item span-6" :tasks="recentTasks" />
+      <ScheduleCard class="widget-card grid-item span-6" :schedules="upcomingSchedules" />
     </div>
   </div>
 </template>
@@ -154,7 +117,7 @@ const stats = computed(() => {
   return {
     sources: overview?.sources.total ?? 0,
     activeTasks: overview?.recording_count ?? 0,
-    videos: overview?.pending_video_count ?? 0,
+    videos: overview?.video_count ?? 0,
     storageUsed: formatSize(dashboardStore.statistics?.storage.total_size ?? 0)
   }
 })
@@ -253,14 +216,27 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
 }
 
-.dashboard-header h2 {
-  font-size: 20px;
-  font-weight: 600;
-  color: #fff;
+.dashboard-subtitle {
   margin: 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.refresh-hint {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
 }
 
 .refresh-btn {
@@ -300,13 +276,49 @@ onUnmounted(() => {
   }
 }
 
-/* Stat Cards */
+/* Dashboard Grid: 12 columns, every row fills the full width */
 .dashboard-grid {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 20px;
+  align-items: stretch;
 }
 
+.grid-item {
+  min-width: 0;
+}
+
+.span-3 {
+  grid-column: span 3;
+}
+
+.span-4 {
+  grid-column: span 4;
+}
+
+.span-6 {
+  grid-column: span 6;
+}
+
+/* Cards share the same height inside a grid row */
+.widget-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.widget-card :deep(.card-content) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.widget-card :deep(.count-display) {
+  flex: 1;
+}
+
+/* Stat Cards */
 .stat-card {
   display: flex;
   align-items: center;
@@ -362,6 +374,7 @@ onUnmounted(() => {
 
 .stat-content {
   flex: 1;
+  min-width: 0;
 }
 
 .stat-value {
@@ -370,6 +383,9 @@ onUnmounted(() => {
   color: #fff;
   line-height: 1;
   margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stat-label {
@@ -377,30 +393,41 @@ onUnmounted(() => {
   color: rgba(255, 255, 255, 0.5);
 }
 
-/* Dashboard Widgets */
-.dashboard-widgets {
-  display: flex;
-  gap: 20px;
+/* Narrow laptop: widgets 2 per row */
+@media (max-width: 1320px) {
+  .span-4,
+  .span-6 {
+    grid-column: span 6;
+  }
 }
 
-/* Mobile Responsive */
+/* Tablet: KPI 2 per row */
+@media (max-width: 1200px) {
+  .span-3 {
+    grid-column: span 6;
+  }
+}
+
+/* Mobile: single column */
 @media (max-width: 768px) {
   .dashboard-header {
     flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
+    align-items: stretch;
+    gap: 12px;
   }
 
-  .refresh-btn {
-    width: 100%;
-    justify-content: center;
+  .header-actions {
+    justify-content: space-between;
   }
 
-  :deep(.el-col-6) {
-    width: 100% !important;
-    max-width: 100%;
-    flex: 0 0 100%;
-    margin-bottom: 12px;
+  .dashboard-grid {
+    gap: 14px;
+  }
+
+  .span-3,
+  .span-4,
+  .span-6 {
+    grid-column: span 12;
   }
 
   .stat-card {
@@ -419,16 +446,6 @@ onUnmounted(() => {
 
   .stat-value {
     font-size: 24px;
-  }
-
-  .dashboard-widgets {
-    flex-direction: column;
-  }
-
-  :deep(.el-col-8) {
-    width: 100% !important;
-    max-width: 100%;
-    flex: 0 0 100%;
   }
 }
 </style>

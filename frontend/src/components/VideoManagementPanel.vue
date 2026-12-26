@@ -451,6 +451,7 @@ import { categoriesApi, type Category } from '../api/categories'
 import { tagsApi, type Tag } from '../api/tags'
 import { audioApi, type AudioInfo } from '../api/audio'
 import { thumbnailApi } from '../api/thumbnail'
+import { formatBeijingTime } from '../utils/datetime'
 import VideoExtensions from './VideoExtensions.vue'
 import VideoTrimDialog from './VideoTrimDialog.vue'
 
@@ -859,7 +860,7 @@ const formatSize = (b: number | null) => {
   return `${s.toFixed(1)} ${u[i]}`
 }
 
-const formatTime = (t: string) => new Date(t).toLocaleString('zh-CN')
+const formatTime = (t: string) => formatBeijingTime(t)
 
 onMounted(() => {
   loadVideos()

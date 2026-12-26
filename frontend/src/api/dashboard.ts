@@ -26,6 +26,7 @@ export interface DashboardOverview {
   recording_tasks: RecordingTaskInfo[]
   recording_count: number
   pending_video_count: number
+  video_count: number
   sources: SourceStats
   system: SystemStats
 }

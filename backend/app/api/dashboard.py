@@ -69,6 +69,12 @@ async def get_overview(
     )
     pending_video_count = pending_result.scalar() or 0
 
+    # Count all video files (recorded + uploaded, excluding extracted audio)
+    video_result = await db.execute(
+        select(func.count(VideoFile.id)).where(VideoFile.file_type == FileType.video)
+    )
+    video_count = video_result.scalar() or 0
+
     # Source statistics
     total_result = await db.execute(select(func.count(LiveSource.id)))
     total = total_result.scalar() or 0
@@ -105,6 +111,7 @@ async def get_overview(
         recording_tasks=recording_task_items,
         recording_count=recording_count,
         pending_video_count=pending_video_count,
+        video_count=video_count,
         sources=sources_stats,
         system=system_stats
     )

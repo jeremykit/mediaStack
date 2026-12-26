@@ -34,6 +34,7 @@ class DashboardOverview(BaseModel):
     recording_tasks: List[RecordingTaskInfo]
     recording_count: int
     pending_video_count: int
+    video_count: int = 0
     sources: SourceStats
     system: SystemStats
 
