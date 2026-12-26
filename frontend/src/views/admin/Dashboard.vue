@@ -300,8 +300,12 @@ onUnmounted(() => {
   grid-column: span 6;
 }
 
-/* Cards share the same height inside a grid row */
+/* Cards share the same height inside a grid row.
+   `box-sizing: border-box` is required: the card components' root elements do not
+   inherit the layout's global border-box reset, so `height: 100%` would otherwise
+   add the 20px padding + 1px border on top of the row height and overlap the next row. */
 .widget-card {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -320,6 +324,7 @@ onUnmounted(() => {
 
 /* Stat Cards */
 .stat-card {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 16px;
