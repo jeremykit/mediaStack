@@ -34,26 +34,28 @@
     <aside class="sidebar" :class="{ 'sidebar-open': sidebarOpen }">
       <!-- Logo & Brand -->
       <div class="brand-section">
-        <div class="logo-container">
-          <svg class="logo-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect x="4" y="4" width="40" height="40" rx="8" fill="url(#logo-gradient)" />
-            <path d="M16 18L24 14L32 18V30L24 34L16 30V18Z" stroke="white" stroke-width="2" stroke-linejoin="round" />
-            <circle cx="24" cy="24" r="3" fill="white" />
-            <defs>
-              <linearGradient id="logo-gradient" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#E94560" />
-                <stop offset="1" stop-color="#8B5CF6" />
-              </linearGradient>
-            </defs>
-          </svg>
+        <div class="brand-lockup">
+          <div class="logo-container">
+            <svg class="logo-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="4" y="4" width="40" height="40" rx="8" fill="url(#logo-gradient)" />
+              <path d="M16 18L24 14L32 18V30L24 34L16 30V18Z" stroke="white" stroke-width="2" stroke-linejoin="round" />
+              <circle cx="24" cy="24" r="3" fill="white" />
+              <defs>
+                <linearGradient id="logo-gradient" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#E94560" />
+                  <stop offset="1" stop-color="#8B5CF6" />
+                </linearGradient>
+              </defs>
+            </svg>
+            <span class="live-badge" aria-label="LIVE">
+              <span class="pulse-dot"></span>
+              <span class="live-text">LIVE</span>
+            </span>
+          </div>
           <div class="brand-text">
             <h1 class="brand-name">MediaStack</h1>
             <span class="brand-tagline">Live Recording Studio</span>
           </div>
-        </div>
-        <div class="status-indicator">
-          <span class="pulse-dot"></span>
-          <span class="status-text">LIVE</span>
         </div>
       </div>
 
@@ -411,77 +413,97 @@ const currentPageTitle = computed(() => {
 
 /* Brand Section */
 .brand-section {
-  padding: 24px 20px;
+  padding: 20px 18px 18px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
-.logo-container {
+.brand-lockup {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 11px;
+}
+
+.logo-container {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
 }
 
 .logo-icon {
-  width: 48px;
-  height: 48px;
+  display: block;
+  width: 100%;
+  height: 100%;
   filter: drop-shadow(0 4px 12px rgba(233, 69, 96, 0.4));
+}
+
+/* Compact LIVE badge pinned to the logo corner (replaces the oversized status box) */
+.live-badge {
+  position: absolute;
+  right: -7px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: #E94560;
+  border: 1.5px solid #0d1220;
+  box-shadow: 0 2px 6px rgba(233, 69, 96, 0.45);
+  line-height: 1.2;
+}
+
+.pulse-dot {
+  width: 4px;
+  height: 4px;
+  background: #fff;
+  border-radius: 50%;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.85); }
+}
+
+.live-text {
+  font-size: 7.5px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: #fff;
+  letter-spacing: 0.4px;
 }
 
 .brand-text {
   flex: 1;
+  min-width: 0;
 }
 
 .brand-name {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   font-family: var(--font-mono);
   background: linear-gradient(135deg, #E94560 0%, #8B5CF6 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
-  letter-spacing: -0.5px;
-  margin: 0;
+  letter-spacing: -0.4px;
+  line-height: 1.15;
+  margin: 0 0 3px;
+  white-space: nowrap;
 }
 
 .brand-tagline {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.4);
-  font-family: var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 1px;
-}
-
-.status-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: rgba(233, 69, 96, 0.1);
-  border: 1px solid rgba(233, 69, 96, 0.2);
-  border-radius: 6px;
-}
-
-.pulse-dot {
-  width: 8px;
-  height: 8px;
-  background: #E94560;
-  border-radius: 50%;
-  animation: pulse 2s ease-in-out infinite;
-  box-shadow: 0 0 12px rgba(233, 69, 96, 0.8);
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.6; transform: scale(0.9); }
-}
-
-.status-text {
-  font-size: 11px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  color: #E94560;
-  letter-spacing: 1px;
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  font-family: var(--font-sans);
+  color: rgba(255, 255, 255, 0.42);
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Navigation Menu */
