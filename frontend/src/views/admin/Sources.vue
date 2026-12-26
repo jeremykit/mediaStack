@@ -381,6 +381,16 @@ const handleStartRecording = async (row: SourceWithCheckStatus) => {
 }
 
 const handleStopRecording = async (row: SourceWithCheckStatus) => {
+  try {
+    await ElMessageBox.confirm(
+      `确定要停止录制直播源 "${row.name}" 吗？停止后当前录像会自动收尾（转封装并校验），请稍候等待完成。`,
+      '确认停止录制',
+      { confirmButtonText: '停止录制', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
   row.stopping = true
   try {
     await tasksApi.stopRecording(row.id)

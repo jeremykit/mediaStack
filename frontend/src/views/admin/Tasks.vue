@@ -26,7 +26,7 @@
         <template #default="{ row }">{{ formatTime(row.ended_at) }}</template>
       </el-table-column>
       <el-table-column prop="duration" label="时长" width="100">
-        <template #default="{ row }">{{ formatDuration(row.duration) }}</template>
+        <template #default="{ row }">{{ formatTaskDuration(row) }}</template>
       </el-table-column>
       <el-table-column prop="file_size" label="文件大小" width="120">
         <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
@@ -103,7 +103,7 @@
 
         <div class="task-card-row">
           <span class="task-card-label">时长</span>
-          <span class="task-card-value">{{ formatDuration(task.duration) }}</span>
+          <span class="task-card-value">{{ formatTaskDuration(task) }}</span>
         </div>
 
         <div class="task-card-row" v-if="task.file_size">
@@ -179,6 +179,9 @@ const currentPage = ref(1)
 const pageSize = ref(15)
 const total = ref(0)
 let refreshTimer: number | null = null
+// Ticking clock so a recording task shows its elapsed time (now - started_at).
+const now = ref(Date.now())
+let clockTimer: number | null = null
 
 // 录制成功但旧数据状态仍为 interrupted 时，按转封装成功记录识别
 const isResultSuccess = (row: Task) =>
@@ -202,6 +205,16 @@ const loadTasks = async () => {
 }
 
 const handleStop = async (row: Task & { stopping?: boolean }) => {
+  try {
+    await ElMessageBox.confirm(
+      `确定要停止录制 "${row.source_name || '该直播源'}" 吗？停止后当前录像会自动收尾（转封装并校验），请稍候等待完成。`,
+      '确认停止录制',
+      { confirmButtonText: '停止录制', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
   row.stopping = true
   try {
     await tasksApi.stopRecording(row.source_id)
@@ -274,12 +287,24 @@ const statusText = (status: string) => ({
 
 const formatTime = (time: string | null) => time ? new Date(time).toLocaleString('zh-CN') : '-'
 
-const formatDuration = (seconds: number | null) => {
-  if (!seconds) return '-'
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = seconds % 60
+const formatDuration = (seconds: number | null | undefined) => {
+  if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return '-'
+  const total = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
+}
+
+// An in-progress recording has no stored duration yet: show elapsed = now - started_at.
+const formatTaskDuration = (task: Task) => {
+  if (task.status === 'recording' && task.started_at) {
+    const started = new Date(task.started_at).getTime()
+    if (!Number.isNaN(started)) {
+      return formatDuration(Math.max(0, Math.floor((now.value - started) / 1000)))
+    }
+  }
+  return formatDuration(task.duration)
 }
 
 const formatSize = (bytes: number | null) => {
@@ -293,9 +318,15 @@ const formatSize = (bytes: number | null) => {
 onMounted(() => {
   loadTasks()
   refreshTimer = window.setInterval(loadTasks, 5000)
+  clockTimer = window.setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
 })
 
-onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
+onUnmounted(() => {
+  if (refreshTimer) clearInterval(refreshTimer)
+  if (clockTimer) clearInterval(clockTimer)
+})
 </script>
 
 <style scoped>
