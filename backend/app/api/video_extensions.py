@@ -17,12 +17,11 @@ from app.schemas.video_extensions import (
     VideoLinkCreate, VideoLinkResponse
 )
 from app.api.deps import get_current_user
-from app.config import settings
+from app.api.images import ALLOWED_IMAGE_EXTENSIONS, images_dir
 
 router = APIRouter(prefix="/api/videos", tags=["video-extensions"])
 
-# Allowed image extensions and max size
-ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+# Max size for an uploaded extension image
 MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10MB
 
 
@@ -37,7 +36,8 @@ async def get_video_or_404(video_id: int, db: AsyncSession) -> VideoFile:
 
 def image_to_response(image: VideoImage) -> VideoImageResponse:
     """Convert VideoImage model to response schema with URL instead of absolute path."""
-    filename = os.path.basename(image.image_path)
+    # DB may hold a Windows path when running locally, so normalize separators first.
+    filename = Path(str(image.image_path).replace("\\", "/")).name
     return VideoImageResponse(
         id=image.id,
         video_id=image.video_id,
@@ -98,12 +98,12 @@ async def create_video_image(
         )
 
     # Create images directory if not exists
-    images_dir = settings.storage_path / "images"
-    images_dir.mkdir(parents=True, exist_ok=True)
+    target_dir = images_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
 
     # Generate unique filename
     unique_filename = f"{uuid.uuid4()}{ext}"
-    file_path = images_dir / unique_filename
+    file_path = target_dir / unique_filename
 
     # Save file
     async with aiofiles.open(file_path, "wb") as f:
@@ -146,12 +146,11 @@ async def delete_video_image(
     await db.commit()
 
     # Delete file from disk with path traversal protection
-    images_dir = Path(settings.storage_path) / "images"
     if file_path:
         file_path_obj = Path(file_path)
         try:
             # 验证文件路径在 images 目录内
-            file_path_obj.resolve().relative_to(images_dir.resolve())
+            file_path_obj.resolve().relative_to(images_dir().resolve())
             if file_path_obj.exists():
                 await aiofiles.os.remove(file_path)
         except (ValueError, OSError):

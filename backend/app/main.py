@@ -15,7 +15,7 @@ logging.basicConfig(
 
 from app.config import settings
 from app.database import init_db, async_session, ensure_default_category
-from app.api import auth, sources, tasks, schedules, videos, system, categories, tags, view_codes, upload, video_extensions, audio, thumbnail, video_trim, websocket, dashboard
+from app.api import auth, sources, tasks, schedules, videos, system, categories, tags, view_codes, upload, video_extensions, images, audio, thumbnail, video_trim, websocket, dashboard
 from app.services.scheduler import init_scheduler, shutdown_scheduler
 from app.services.recorder import RecorderService
 from app.services.reconciler import reconcile_recordings
@@ -55,6 +55,9 @@ async def lifespan(app: FastAPI):
 
     # Create thumbnails directory for video thumbnails
     (settings.storage_path / "thumbnails").mkdir(parents=True, exist_ok=True)
+
+    # Create directory for images attached to videos (extension resources)
+    (settings.storage_path / "images").mkdir(parents=True, exist_ok=True)
 
     # Create directory for per-task FFmpeg recording logs
     settings.record_log_dir.mkdir(parents=True, exist_ok=True)
@@ -148,6 +151,7 @@ app.include_router(tags.router)
 app.include_router(view_codes.router)
 app.include_router(upload.router)
 app.include_router(video_extensions.router)
+app.include_router(images.router)
 app.include_router(audio.router)
 app.include_router(thumbnail.router)
 app.include_router(video_trim.router)

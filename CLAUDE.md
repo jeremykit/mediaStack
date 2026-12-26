@@ -81,6 +81,8 @@ Access the application at `http://localhost`.
 - `schedules.py` - Scheduled recording management (cron-based)
 - `tasks.py` - Recording task management (start/stop recording)
 - `videos.py` - Video file management (list, upload, metadata)
+- `video_extensions.py` - Per-video images/texts/links (upload, list, delete)
+- `images.py` - Serves uploaded extension images at `/api/images/<filename>` (public, read-only)
 - `system.py` - System monitoring (CPU, memory, disk, bandwidth)
 - `deps.py` - Dependency injection (authentication, DB session)
 
@@ -165,6 +167,11 @@ Access the application at `http://localhost`.
 - Repair entry points: `POST /api/tasks/{id}/repair` (background job - untrunc rescans the whole file) and the 修复/尝试修复 button in the admin task list; `python scripts/repair_moov.py [--task-id N | --broken X --reference Y]` from the CLI.
 - untrunc is **not** installed in the image. Put a Linux build under `./data/tools/` on the host (that directory is mounted at `/app/data`) and set `UNTRUNC_BIN=/app/data/tools/untrunc`; without it the repair endpoint returns an explicit error.
 - Publishing verifies first: `publish_video` calls `probe()` and returns 400 ("请先修复后再发布") when the file has no index, and `batch_publish_videos` filters with `has_index()`.
+
+**Video Extension Images:**
+- Uploads go to `<STORAGE_PATH>/images/<uuid><ext>` and the DB stores that absolute path; `image_to_response()` returns a public URL `/api/images/<filename>`.
+- `app/api/images.py` serves that URL with `FileResponse` (safe-filename whitelist, extension whitelist, resolve-inside-images-dir check, `Cache-Control: public, max-age=3600`). nginx proxies `/api/` to the backend, so no nginx location is needed — but the backend route **must** stay registered or every `image_url` 404s while uploads still succeed.
+- The admin edit dialog (`VideoExtensions.vue`) and the public detail page (`VideoDetail.vue`) both use `image_url` directly.
 
 **Task Status Flow:**
 - `pending` → `recording` → `completed`/`failed`/`interrupted`
