@@ -13,7 +13,7 @@ from app.schemas.task import TaskResponse, TaskWithSourceResponse
 from app.api.deps import get_current_user
 from app.schemas.page import PageResponse
 from app.services.recorder import RecorderService
-from app.services import repair_service
+from app.services import media_probe, repair_service
 from app.services.media_probe import resolve_storage_path
 from app.config import settings
 
@@ -57,6 +57,21 @@ async def stop_recording(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+async def _repair_available(task: RecordTask) -> bool:
+    """Whether to offer the 修复 button for this task in the recording list."""
+    if task.status in (TaskStatus.failed, TaskStatus.interrupted):
+        return True
+    if task.status != TaskStatus.completed or not task.file_path:
+        return False
+    try:
+        path = resolve_storage_path(task.file_path)
+        if not path or not path.exists():
+            return False
+        return await media_probe.audio_asc_missing(path)
+    except OSError:
+        return False
+
+
 @router.get("/tasks", response_model=PageResponse[TaskWithSourceResponse])
 async def list_tasks(
     page: int = Query(1, ge=1),
@@ -77,6 +92,7 @@ async def list_tasks(
         .limit(page_size)
     )
     tasks = result.scalars().all()
+    repair_flags = await asyncio.gather(*(_repair_available(task) for task in tasks))
     items = [
         TaskWithSourceResponse(
             id=task.id, source_id=task.source_id, status=task.status,
@@ -86,9 +102,10 @@ async def list_tasks(
             created_at=task.created_at,
             source_name=task.source.name,
             category_id=task.source.category_id,
-            category_name=task.source.category.name if task.source.category else None
+            category_name=task.source.category.name if task.source.category else None,
+            repair_available=flag,
         )
-        for task in tasks
+        for task, flag in zip(tasks, repair_flags)
     ]
 
     from math import ceil
@@ -120,11 +137,13 @@ async def repair_recording(
     db: AsyncSession = Depends(get_db),
     current_user: Admin = Depends(get_current_user)
 ):
-    """Repair an interrupted/failed recording.
+    """Repair an interrupted/failed recording or a web-incompatible one.
 
-    Fragmented MP4 files are remuxed with ffmpeg (fast, no reference needed); files
-    without moof fragments fall back to untrunc with a reference recording. Both run in
-    the background and the task row is updated with the outcome (see repair_service.py).
+    Fragmented MP4 files are remuxed with ffmpeg (fast, no reference needed); a complete
+    MP4 whose AAC track lacks the AudioSpecificConfig is repaired by re-encoding the
+    audio only (nginx-vod-module would otherwise 404 every `/vod/` URL); files without
+    an index fall back to untrunc with a reference recording. All run in the background
+    and the task row is updated with the outcome (see repair_service.py).
     """
     result = await db.execute(select(RecordTask).where(RecordTask.id == task_id))
     task = result.scalar_one_or_none()
@@ -135,20 +154,27 @@ async def repair_recording(
     full_path = resolve_storage_path(task.file_path)
     if not full_path or not full_path.exists():
         raise HTTPException(status_code=400, detail="录制文件不存在")
-    method = repair_service.choose_method(full_path)
+    method = await repair_service.detect_method(full_path)
     if method == "untrunc" and not repair_service.find_untrunc():
         raise HTTPException(
             status_code=400,
             detail="未配置 untrunc：设置 UNTRUNC_BIN 或将 untrunc 放入容器 PATH"
         )
+    if method == "none":
+        raise HTTPException(
+            status_code=400,
+            detail="文件索引与音频配置均完整，无需修复",
+        )
     if repair_service.is_repairing(task_id):
         raise HTTPException(status_code=400, detail="修复已在进行中")
 
-    task.error_message = (
-        "repair running: remuxing fragmented MP4 (fast, no reference needed)"
-        if method == "remux"
-        else "repair running: untrunc is rebuilding the index (this can take a while)"
-    )
+    if method == "remux":
+        running_msg = "repair running: remuxing fragmented MP4 (fast, no reference needed)"
+    elif method == "audio":
+        running_msg = "repair running: re-encoding AAC audio to restore AudioSpecificConfig"
+    else:
+        running_msg = "repair running: untrunc is rebuilding the index (this can take a while)"
+    task.error_message = running_msg
     await db.commit()
     await db.refresh(task)
 

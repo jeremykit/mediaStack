@@ -52,7 +52,7 @@
           >停止</el-button>
           <template v-else>
             <el-button
-              v-if="row.status === 'failed' || row.status === 'interrupted'"
+              v-if="row.repair_available || row.status === 'failed' || row.status === 'interrupted'"
               size="small"
               type="primary"
               link
@@ -130,7 +130,7 @@
           >停止录制</el-button>
           <template v-else>
             <el-button
-              v-if="task.status === 'failed' || task.status === 'interrupted'"
+              v-if="task.repair_available || task.status === 'failed' || task.status === 'interrupted'"
               type="primary"
               size="small"
               @click="handleRepair(task)"
@@ -217,7 +217,7 @@ const handleStop = async (row: Task & { stopping?: boolean }) => {
 const handleRepair = async (row: Task & { repairing?: boolean }) => {
   try {
     await ElMessageBox.confirm(
-      `分片 MP4 将用 FFmpeg 无损转封装修复（无需参考文件，秒级完成）；普通 MP4 缺索引则使用 untrunc + 同源参考录制。原文件不会被修改。确定修复任务 ${row.id} 吗？`,
+      `分片 MP4 将用 FFmpeg 转封装（视频无损）；音频缺 AAC 配置（会导致 /vod/ 404）将仅重编码音频、视频流直接拷贝；普通 MP4 缺索引则使用 untrunc + 同源参考录制。原文件不会被修改。确定修复任务 ${row.id} 吗？`,
       '确认修复',
       { confirmButtonText: '开始修复', cancelButtonText: '取消', type: 'warning' }
     )

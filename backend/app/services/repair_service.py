@@ -1,15 +1,19 @@
-"""Repair an interrupted recording.
+"""Repair an interrupted or web-incompatible recording.
 
 Fragmented MP4 (contains `moof`) is repaired by a lossless ffmpeg remux
 (`-c copy -movflags +faststart`), which needs no reference file and no untrunc.
 Progressive MP4 missing its `moov` falls back to untrunc
 (https://github.com/anthwlock/untrunc) with a reference recording of the same source.
+An otherwise valid MP4 whose AAC track lacks the AudioSpecificConfig (recorded without
+`+delay_moov`) is repaired by re-encoding only the audio track — nginx-vod-module would
+otherwise answer 404 for every `/vod/` URL of that file.
 
 The damaged file is never modified: the repaired copy is written next to it with a
 `_fixed` suffix, verified with ffprobe + full decode, and only then is the database updated.
 """
 import asyncio
 import logging
+import os
 import shlex
 import shutil
 from dataclasses import dataclass
@@ -60,6 +64,17 @@ def find_untrunc() -> Optional[str]:
 def choose_method(broken: Path) -> str:
     """Pick 'remux' for fragmented MP4 (fast, no reference), 'untrunc' otherwise."""
     return "remux" if media_probe.is_fragmented(broken) else "untrunc"
+
+
+async def detect_method(broken: Path) -> str:
+    """Pick the repair strategy for `broken`: remux / audio / untrunc / none."""
+    if media_probe.is_fragmented(broken):
+        return "remux"
+    if not media_probe.has_index(broken):
+        return "untrunc"
+    if await media_probe.audio_asc_missing(broken):
+        return "audio"
+    return "none"
 
 
 def fixed_path_for(broken: Path) -> Path:
@@ -157,6 +172,83 @@ async def remux_file(
     )
 
 
+async def repair_audio_file(
+    broken: Path,
+    output: Optional[Path] = None,
+    allow_outside: bool = False,
+    in_place: bool = False,
+) -> RepairResult:
+    """Re-encode only the audio track so the mp4a/esds box gets an AAC AudioSpecificConfig.
+
+    Video is stream-copied. Used for recordings made without `+delay_moov`: the video and
+    AAC samples are valid, only the descriptor (esds tag 0x05) is missing, which makes
+    nginx-vod-module return 404 for `/vod/` even though ffprobe plays the file.
+    `in_place` is for chaining after a remux (already a repaired copy, original untouched).
+    """
+    broken = broken.resolve()
+    output = (output or fixed_path_for(broken)).resolve()
+    if not broken.exists():
+        return RepairResult(False, f"damaged file not found: {broken}")
+    if output == broken and not in_place:
+        return RepairResult(False, "refusing to overwrite the damaged file")
+    if not allow_outside and not _same_directory(output, broken):
+        return RepairResult(False, f"output must be written next to the damaged file ({broken.parent})")
+
+    tmp = output.with_name(f"{output.stem}.tmp{output.suffix}")
+    tmp.unlink(missing_ok=True)
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+        "-i", str(broken), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", str(tmp),
+    ]
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+    except OSError as exc:
+        return RepairResult(False, f"cannot run ffmpeg: {exc}")
+
+    try:
+        _, stderr = await asyncio.wait_for(process.communicate(), timeout=REPAIR_TIMEOUT)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        tmp.unlink(missing_ok=True)
+        return RepairResult(False, f"audio repair timed out after {REPAIR_TIMEOUT:.0f}s")
+
+    if process.returncode != 0:
+        lines = [line.strip() for line in stderr.decode(errors="replace").splitlines() if line.strip()]
+        tmp.unlink(missing_ok=True)
+        return RepairResult(
+            False, f"audio repair failed (exit code {process.returncode}): {lines[-1] if lines else 'unknown error'}"
+        )
+    if not tmp.exists() or tmp.stat().st_size == 0:
+        return RepairResult(False, f"audio repair did not produce {output}")
+
+    info = await media_probe.probe(tmp)
+    if not info.ok:
+        tmp.unlink(missing_ok=True)
+        return RepairResult(False, f"repaired file is still unplayable: {info.error}")
+    if await media_probe.audio_asc_missing(tmp):
+        tmp.unlink(missing_ok=True)
+        return RepairResult(False, "audio repair did not restore the AAC AudioSpecificConfig")
+    decode_ok, detail = await media_probe.decode_verified(tmp)
+    if decode_ok is False:
+        tmp.unlink(missing_ok=True)
+        return RepairResult(False, f"repaired file failed decode check: {detail}")
+
+    try:
+        os.replace(tmp, output)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        return RepairResult(False, f"cannot write repaired file: {exc}")
+
+    return RepairResult(
+        True, f"audio re-encoded to restore AAC AudioSpecificConfig ({info.duration or 0}s)",
+        output=output, duration=info.duration, method="audio"
+    )
+
+
 async def repair_file(
     broken: Path,
     reference: Path,
@@ -240,11 +332,31 @@ async def _repair_task(
             return RepairResult(False, f"task {task_id} has no file path")
 
         broken = resolve_storage_path(task.file_path)
-        chosen = choose_method(broken) if method == "auto" else method
+        chosen = await detect_method(broken) if method == "auto" else method
+        if chosen == "none":
+            return RepairResult(False, "file is complete (index and AAC config present); nothing to repair")
+
         if chosen == "remux":
             logger.info("repairing %s by remuxing fragmented MP4 (no reference needed)", broken)
             outcome = await remux_file(broken)
             detail = "index rebuilt by ffmpeg remux (fragmented MP4, no reference needed)"
+            if outcome.ok and await media_probe.audio_asc_missing(outcome.output):
+                # Fragmented files recorded before `+delay_moov` also miss the AAC
+                # AudioSpecificConfig; remux alone keeps that defect, so re-encode only
+                # the audio of the freshly written repaired copy in place.
+                audio_outcome = await repair_audio_file(
+                    outcome.output, output=outcome.output, in_place=True
+                )
+                if not audio_outcome.ok:
+                    outcome.output.unlink(missing_ok=True)
+                    outcome = RepairResult(False, f"remux ok but audio repair failed: {audio_outcome.message}")
+                else:
+                    outcome = audio_outcome
+                    detail += "; AAC audio re-encoded (AudioSpecificConfig was missing)"
+        elif chosen == "audio":
+            logger.info("repairing %s by re-encoding AAC audio (AudioSpecificConfig missing)", broken)
+            outcome = await repair_audio_file(broken)
+            detail = "AAC audio re-encoded so mp4a/esds carries AudioSpecificConfig (nginx-vod compatible)"
         else:
             reference = reference or await choose_reference(db, task.source_id, broken)
             if not reference:

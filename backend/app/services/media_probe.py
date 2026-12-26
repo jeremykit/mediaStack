@@ -163,3 +163,44 @@ async def decode_verified(path: Path, timeout: float = 600.0) -> tuple[Optional[
     if process.returncode != 0 or errors:
         return False, errors[-1] if errors else f"ffmpeg decode exit code {process.returncode}"
     return True, None
+
+async def audio_asc_missing(path: Optional[Path], timeout: float = PROBE_TIMEOUT) -> bool:
+    """True when the file has an AAC track whose `esds` lacks the AudioSpecificConfig.
+
+    Recordings made with `+empty_moov` but without `+delay_moov` write moov before
+    `aac_adtstoasc` produces the AAC AudioSpecificConfig, so the mp4a/esds box has no
+    tag 0x05. FFmpeg/ffprobe still play such files (profile reported as -1), but
+    nginx-vod-module rejects them with VOD_BAD_DATA (404 on every `/vod/` URL).
+    """
+    if path is None or not path.exists():
+        return False
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "a",
+        "-show_entries", "stream=codec_name,profile", "-of", "json", str(path),
+    ]
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+    except OSError as exc:
+        logger.warning("cannot run ffprobe for AAC check: %s", exc)
+        return False
+    try:
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        return False
+    if process.returncode != 0:
+        return False
+    try:
+        streams = json.loads(stdout.decode(errors="replace") or "{}").get("streams", [])
+    except (ValueError, AttributeError):
+        return False
+    for stream in streams:
+        if str(stream.get("codec_name", "")).lower() != "aac":
+            continue
+        profile = str(stream.get("profile", "")).strip().lower()
+        if profile in ("", "-1", "unknown", "none"):
+            return True
+    return False

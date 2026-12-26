@@ -24,3 +24,6 @@ class TaskWithSourceResponse(TaskResponse):
     source_name: str
     category_id: Optional[int] = None
     category_name: Optional[str] = None
+    # True for failed/interrupted tasks and for completed recordings whose AAC track
+    # lacks the AudioSpecificConfig (repairable; /vod/ would 404 without the repair).
+    repair_available: bool = False

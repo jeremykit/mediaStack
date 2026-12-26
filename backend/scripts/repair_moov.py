@@ -36,14 +36,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, help="output path (defaults to <broken>_fixed.mp4)")
     parser.add_argument("--untrunc", help="path to the untrunc binary (defaults to UNTRUNC_BIN / PATH)")
     parser.add_argument("--extra-args", help="extra untrunc flags, e.g. '-sv'")
-    parser.add_argument("--method", choices=["auto", "remux", "untrunc"], default="auto",
-                        help="repair strategy (default: auto = remux for fragmented MP4, else untrunc)")
+    parser.add_argument("--method", choices=["auto", "remux", "audio", "untrunc"], default="auto",
+                        help="repair strategy (default: auto = remux for fragmented MP4, "
+                             "audio for a missing AAC AudioSpecificConfig, else untrunc)")
     args = parser.parse_args()
 
     if not args.task_id and not args.broken:
         parser.error("pass either --task-id or --broken")
-    if args.broken and not args.reference:
-        parser.error("--broken requires --reference")
     return args
 
 
@@ -53,9 +52,11 @@ async def run(args: argparse.Namespace) -> int:
     if args.extra_args:
         settings.untrunc_args = args.extra_args
 
-    needs_untrunc = args.method == "untrunc" or (
-        args.method == "auto" and args.broken and not media_probe.is_fragmented(args.broken)
-    )
+    needs_untrunc = False
+    if args.method == "untrunc":
+        needs_untrunc = True
+    elif args.method == "auto" and args.broken:
+        needs_untrunc = await repair_service.detect_method(args.broken.resolve()) == "untrunc"
     if needs_untrunc and not repair_service.find_untrunc():
         print("error: untrunc not found - pass --untrunc or set UNTRUNC_BIN", file=sys.stderr)
         return 1
@@ -67,11 +68,27 @@ async def run(args: argparse.Namespace) -> int:
     else:
         broken = args.broken.resolve()
         output = (args.output or repair_service.fixed_path_for(broken)).resolve()
-        use_remux = args.method == "remux" or (
-            args.method == "auto" and media_probe.is_fragmented(broken)
-        )
-        if use_remux:
+        chosen = await repair_service.detect_method(broken) if args.method == "auto" else args.method
+        if chosen == "untrunc" and not args.reference:
+            print("error: untrunc repair requires --reference", file=sys.stderr)
+            return 1
+        if chosen == "remux":
             result = await repair_service.remux_file(broken, output=output, allow_outside=True)
+            if result.ok and await media_probe.audio_asc_missing(result.output):
+                audio_result = await repair_service.repair_audio_file(
+                    result.output, output=result.output, allow_outside=True, in_place=True
+                )
+                if audio_result.ok:
+                    result = audio_result
+                else:
+                    result = repair_service.RepairResult(
+                        False, f"remux ok but audio repair failed: {audio_result.message}"
+                    )
+        elif chosen == "audio":
+            result = await repair_service.repair_audio_file(broken, output=output, allow_outside=True)
+        elif chosen == "none":
+            print("nothing to repair: index and AAC config are present", file=sys.stderr)
+            return 1
         else:
             result = await repair_service.repair_file(
                 broken, args.reference.resolve(), output=output, allow_outside=True

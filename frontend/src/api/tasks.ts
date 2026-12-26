@@ -15,6 +15,7 @@ export interface Task {
   source_name?: string
   category_id?: number | null
   category_name?: string | null
+  repair_available?: boolean
 }
 
 export const tasksApi = {
