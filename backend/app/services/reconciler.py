@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import RecordTask, TaskStatus, VideoFile, VideoStatus
 from app.services import media_probe
+from app.services.media_probe import resolve_storage_path
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ async def reconcile_recordings(db: AsyncSession) -> dict:
     damaged = 0
 
     for task in stale_tasks:
-        path = Path(task.file_path) if task.file_path else None
+        path = resolve_storage_path(task.file_path)
         info = await media_probe.probe(path)
 
         if not info.ok:

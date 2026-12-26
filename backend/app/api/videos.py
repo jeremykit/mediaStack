@@ -22,6 +22,7 @@ from app.schemas.page import PageResponse
 from app.api.deps import get_current_user, get_current_user_optional
 from app.config import settings
 from app.services import media_probe
+from app.services.media_probe import resolve_storage_path
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
@@ -210,7 +211,7 @@ async def batch_publish_videos(
     for video_id in data.video_ids:
         video = videos.get(video_id)
         # Cheap index check: a file with neither moov nor moof can never be played.
-        if video and media_probe.has_index(Path(video.file_path)):
+        if video and media_probe.has_index(resolve_storage_path(video.file_path)):
             video.status = VideoStatus.published
             video.reviewed_at = datetime.now()
             video.reviewed_by = current_user.id
@@ -395,7 +396,7 @@ async def publish_video(
 
     # A recording whose file has no index (interrupted before finalize) would play as a
     # black screen, so refuse to publish it until it has been repaired.
-    info = await media_probe.probe(Path(video.file_path))
+    info = await media_probe.probe(resolve_storage_path(video.file_path))
     if not info.ok:
         raise HTTPException(
             status_code=400,
@@ -448,9 +449,9 @@ async def delete_video(
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
 
-    # Build full paths from storage_path and relative paths
-    file_path = settings.storage_path / video.file_path if video.file_path else None
-    thumbnail_path = settings.storage_path / video.thumbnail if video.thumbnail else None
+    # Resolve absolute or storage-relative paths
+    file_path = resolve_storage_path(video.file_path)
+    thumbnail_path = resolve_storage_path(video.thumbnail)
 
     await db.delete(video)
     await db.commit()
@@ -550,8 +551,7 @@ async def stream_video(video_id: int, db: AsyncSession = Depends(get_db)):
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
 
-    # Build full path from storage_path and relative file_path
-    full_path = settings.storage_path / video.file_path if video.file_path else None
+    full_path = resolve_storage_path(video.file_path)
     if not full_path or not os.path.exists(full_path):
         raise HTTPException(status_code=404, detail="Video file not found")
 

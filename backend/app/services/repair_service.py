@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import RecordTask, TaskStatus, VideoFile, VideoStatus
 from app.services import media_probe
+from app.services.media_probe import resolve_storage_path
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +84,8 @@ async def choose_reference(
 
     result = await db.execute(query)
     for task in result.scalars().all():
-        candidate = Path(task.file_path)
-        if candidate == broken or not candidate.exists():
+        candidate = resolve_storage_path(task.file_path)
+        if candidate is None or candidate == broken or not candidate.exists():
             continue
         if not media_probe.has_index(candidate):
             continue
@@ -238,7 +239,7 @@ async def _repair_task(
         if not task.file_path:
             return RepairResult(False, f"task {task_id} has no file path")
 
-        broken = Path(task.file_path)
+        broken = resolve_storage_path(task.file_path)
         chosen = choose_method(broken) if method == "auto" else method
         if chosen == "remux":
             logger.info("repairing %s by remuxing fragmented MP4 (no reference needed)", broken)

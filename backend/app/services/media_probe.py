@@ -30,6 +30,20 @@ class MediaInfo:
     error: Optional[str] = None
 
 
+def resolve_storage_path(file_path: Optional[str | Path]) -> Optional[Path]:
+    """Resolve a DB file path (absolute or relative to storage_path) to a usable Path.
+
+    Recordings store absolute paths while uploads and trimmed videos store paths relative
+    to `settings.storage_path`. Callers must resolve before probing or opening the file.
+    """
+    if file_path is None or file_path == "":
+        return None
+    from app.config import settings
+
+    path = Path(file_path)
+    return path if path.is_absolute() else settings.storage_path / path
+
+
 def is_fragmented(path: Path) -> bool:
     """Check whether an MP4 carries moof fragments (can be remuxed without untrunc)."""
     try:
@@ -43,8 +57,10 @@ def is_fragmented(path: Path) -> bool:
         return False
 
 
-def has_index(path: Path) -> bool:
+def has_index(path: Optional[Path]) -> bool:
     """Cheap guess whether the file carries an index (moov at head/tail, or moof fragments)."""
+    if path is None:
+        return False
     try:
         size = path.stat().st_size
         if size == 0:

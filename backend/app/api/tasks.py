@@ -14,6 +14,7 @@ from app.api.deps import get_current_user
 from app.schemas.page import PageResponse
 from app.services.recorder import RecorderService
 from app.services import repair_service
+from app.services.media_probe import resolve_storage_path
 from app.config import settings
 
 router = APIRouter(prefix="/api", tags=["tasks"])
@@ -131,9 +132,10 @@ async def repair_recording(
         raise HTTPException(status_code=404, detail="Task not found")
     if task.status == TaskStatus.recording:
         raise HTTPException(status_code=400, detail="任务正在录制中，无法修复")
-    if not task.file_path or not Path(task.file_path).exists():
+    full_path = resolve_storage_path(task.file_path)
+    if not full_path or not full_path.exists():
         raise HTTPException(status_code=400, detail="录制文件不存在")
-    method = repair_service.choose_method(Path(task.file_path))
+    method = repair_service.choose_method(full_path)
     if method == "untrunc" and not repair_service.find_untrunc():
         raise HTTPException(
             status_code=400,
@@ -172,8 +174,7 @@ async def delete_task(
     if task.status == TaskStatus.recording:
         raise HTTPException(status_code=400, detail="Cannot delete a task that is currently recording")
 
-    # Build full path from storage_path and relative file_path
-    file_path = settings.storage_path / task.file_path if task.file_path else None
+    file_path = resolve_storage_path(task.file_path)
 
     await db.delete(task)
     await db.commit()
