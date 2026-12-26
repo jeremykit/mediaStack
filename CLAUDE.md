@@ -83,6 +83,7 @@ Access the application at `http://localhost`.
 - `videos.py` - Video file management (list, upload, metadata)
 - `video_extensions.py` - Per-video images/texts/links (upload, list, delete)
 - `images.py` - Serves uploaded extension images at `/api/images/<filename>` (public, read-only)
+- `frames.py` - Trim preview: `GET /frame?t=`, `/storyboard`, `/storyboard/sprite` (admin only)
 - `system.py` - System monitoring (CPU, memory, disk, bandwidth)
 - `deps.py` - Dependency injection (authentication, DB session)
 
@@ -172,6 +173,13 @@ Access the application at `http://localhost`.
 - Uploads go to `<STORAGE_PATH>/images/<uuid><ext>` and the DB stores that absolute path; `image_to_response()` returns a public URL `/api/images/<filename>`.
 - `app/api/images.py` serves that URL with `FileResponse` (safe-filename whitelist, extension whitelist, resolve-inside-images-dir check, `Cache-Control: public, max-age=3600`). nginx proxies `/api/` to the backend, so no nginx location is needed — but the backend route **must** stay registered or every `image_url` 404s while uploads still succeed.
 - The admin edit dialog (`VideoExtensions.vue`) and the public detail page (`VideoDetail.vue`) both use `image_url` directly.
+
+**Online Trim Preview (no full-video load):**
+- `app/services/frame_extractor.py`: `extract_frame()` puts `-ss` **before** `-i` (input-side seek, reads the keyframe neighbourhood only) and returns one MJPEG via `image2pipe`; `build_storyboard()` samples N evenly spaced points and tiles them into one cached `sprite.jpg` under `<STORAGE_PATH>/frames/<hash>/`.
+- The trim dialog (`VideoTrimDialog.vue`) no longer uses the `/api/videos/{id}/stream` direct link. `VideoManagementPanel.vue` fetches `videosApi.getPlayUrl(id)` and passes the HLS URL to `VideoPlayer.vue` (hls.js), so playback downloads only the current segments via the existing `/vod/` nginx-vod-module route.
+- Frame/storyboard images are fetched as axios **blobs** (so the JWT header is present) and turned into object URLs; plain `<img src>` would drop the admin token. Drag/seek debounced 150ms; end point samples `end-0.1s` because seeking exactly to EOF can yield no frame.
+- `VideoPlayer.vue` exposes `seek()`/`play()`; a seek before `MANIFEST_PARSED` is held as `pendingSeek`.
+- Final trimming still runs on the original file with `-ss` + `-c copy`, so preview and output are both keyframe-aligned (≤1 GOP difference). `/vod/` has no auth — noted as a known limitation.
 
 **Task Status Flow:**
 - `pending` → `recording` → `completed`/`failed`/`interrupted`

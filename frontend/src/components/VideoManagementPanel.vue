@@ -435,7 +435,7 @@
     <VideoTrimDialog
       v-model="showTrimDialog"
       :video-id="trimmingVideo?.id || 0"
-      :video-url="getTrimVideoUrl()"
+      :video-url="trimVideoUrl"
       :duration="trimmingVideo?.duration || 0"
       @success="handleTrimSuccess"
     />
@@ -806,19 +806,25 @@ const handleBatchDelete = async () => {
   }
 }
 
-const handleTrim = (row: Video) => {
+const trimVideoUrl = ref('')
+
+const handleTrim = async (row: Video) => {
   trimmingVideo.value = row
+  trimVideoUrl.value = ''
   showTrimDialog.value = true
+  try {
+    // /play returns an HLS (/vod/...) URL for video files; admin token allows
+    // previewing unpublished videos. Segments are fetched on demand by hls.js.
+    const res = await videosApi.getPlayUrl(row.id)
+    trimVideoUrl.value = res.data.hls_url ?? ''
+  } catch {
+    trimVideoUrl.value = ''
+  }
 }
 
 const handleTrimSuccess = () => {
   ElMessage.success('视频裁剪完成，状态已重置为待审核')
   loadVideos()
-}
-
-const getTrimVideoUrl = (): string => {
-  if (!trimmingVideo.value) return ''
-  return `/api/videos/${trimmingVideo.value.id}/stream`
 }
 
 const getStatusType = (status: VideoStatus) => {

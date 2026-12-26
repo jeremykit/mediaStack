@@ -14,6 +14,7 @@ const props = defineProps<{ src: string }>()
 const videoRef = ref<HTMLVideoElement>()
 const error = ref('')
 let hls: Hls | null = null
+let pendingSeek: number | null = null
 
 const initPlayer = () => {
   if (!videoRef.value || !props.src) return
@@ -27,6 +28,12 @@ const initPlayer = () => {
         error.value = '视频加载失败'
         hls?.destroy()
         hls = null
+      }
+    })
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (pendingSeek !== null && videoRef.value) {
+        videoRef.value.currentTime = pendingSeek
+        pendingSeek = null
       }
     })
     hls.loadSource(props.src)
@@ -43,13 +50,34 @@ const destroyPlayer = () => {
   }
 }
 
+// Seeking an HLS source makes hls.js fetch only the target segments.
+const seek = (seconds: number) => {
+  const media = videoRef.value
+  if (!media) {
+    pendingSeek = seconds
+    return
+  }
+  try {
+    media.currentTime = seconds
+  } catch {
+    pendingSeek = seconds
+  }
+}
+
+const play = () => {
+  videoRef.value?.play().catch(() => {})
+}
+
 watch(() => props.src, () => {
   destroyPlayer()
+  pendingSeek = null
   initPlayer()
 })
 
 onMounted(initPlayer)
 onUnmounted(destroyPlayer)
+
+defineExpose({ seek, play })
 </script>
 
 <style scoped>

@@ -8,21 +8,30 @@
     @close="handleClose"
   >
     <div class="trim-dialog-content" v-loading="loading">
-      <!-- Video Preview -->
+      <!-- Video Preview: HLS, only the current segments are downloaded -->
       <div class="video-preview-section">
         <h4>视频预览</h4>
-        <video
-          ref="videoRef"
-          :src="videoUrl"
-          controls
-          class="video-player"
-          @loadedmetadata="handleVideoLoaded"
-        />
+        <div class="player-wrap">
+          <VideoPlayer ref="playerRef" :src="videoUrl" />
+        </div>
+        <div class="preview-hint">
+          <span>播放走 HLS 分片，只加载当前位置的分片；定位剪切点请看下方抽帧预览。</span>
+          <el-button size="small" :disabled="!videoUrl" @click="previewAtStart">从起点试播</el-button>
+        </div>
       </div>
 
       <!-- Timeline Slider -->
       <div class="timeline-section">
         <h4>选择裁剪范围</h4>
+        <div v-if="storyboard && spriteUrl" class="storyboard-block">
+          <img
+            :src="spriteUrl"
+            class="storyboard-strip"
+            title="点击缩略帧快速定位剪切点"
+            @click="handleStripClick"
+          />
+          <div class="storyboard-hint">时间轴缩略帧（点击定位）</div>
+        </div>
         <div class="timeline-slider">
           <el-slider
             v-model="timeRange"
@@ -37,6 +46,20 @@
         <div class="timeline-labels">
           <span>{{ formatTime(0) }}</span>
           <span>{{ formatTime(videoDuration) }}</span>
+        </div>
+        <div class="frame-preview-grid">
+          <div class="frame-card">
+            <div class="frame-card-title">起点画面 · {{ formatTime(timeRange[0]) }}</div>
+            <div class="frame-image" v-loading="loadingStartFrame">
+              <img v-if="startFrameUrl" :src="startFrameUrl" alt="起点画面" />
+            </div>
+          </div>
+          <div class="frame-card">
+            <div class="frame-card-title">终点画面 · {{ formatTime(timeRange[1]) }}</div>
+            <div class="frame-image" v-loading="loadingEndFrame">
+              <img v-if="endFrameUrl" :src="endFrameUrl" alt="终点画面" />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -117,9 +140,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { videoTrimApi, type TrimTaskStatus } from '../api/videoTrim'
+import { framesApi, type Storyboard } from '../api/frames'
+import VideoPlayer from './VideoPlayer.vue'
 
 interface Props {
   modelValue: boolean
@@ -141,7 +166,14 @@ const visible = computed({
   set: (value) => emit('update:modelValue', value)
 })
 
-const videoRef = ref<HTMLVideoElement>()
+const playerRef = ref<InstanceType<typeof VideoPlayer> | null>(null)
+const storyboard = ref<Storyboard | null>(null)
+const spriteUrl = ref('')
+const startFrameUrl = ref('')
+const endFrameUrl = ref('')
+const loadingStartFrame = ref(false)
+const loadingEndFrame = ref(false)
+let frameTimer: number | null = null
 const loading = ref(false)
 const processing = ref(false)
 const videoDuration = ref(props.duration || 0)
@@ -194,24 +226,99 @@ const parseTimeString = (timeStr: string): number | null => {
   return h * 3600 + m * 60 + s
 }
 
-// Handle video loaded
-const handleVideoLoaded = () => {
-  if (videoRef.value) {
-    videoDuration.value = Math.floor(videoRef.value.duration)
-    timeRange.value = [0, videoDuration.value]
-    updateTimeStrings()
-  }
-}
-
 // Update time strings from range
 const updateTimeStrings = () => {
   startTimeStr.value = formatTime(timeRange.value[0])
   endTimeStr.value = formatTime(timeRange.value[1])
 }
 
+// --- Trim-point preview (on-demand single frame, never the whole video) ---
+const revokeFrame = (url: string) => {
+  if (url) URL.revokeObjectURL(url)
+}
+
+const loadFrame = async (which: 'start' | 'end', t: number) => {
+  const loading = which === 'start' ? loadingStartFrame : loadingEndFrame
+  const current = which === 'start' ? startFrameUrl : endFrameUrl
+  loading.value = true
+  try {
+    const res = await framesApi.getFrameBlob(props.videoId, t)
+    const url = URL.createObjectURL(new Blob([res.data], { type: 'image/jpeg' }))
+    revokeFrame(current.value)
+    current.value = url
+  } catch {
+    // Preview failure must not block selecting a range.
+  } finally {
+    loading.value = false
+  }
+}
+
+const scheduleFrames = () => {
+  if (frameTimer) window.clearTimeout(frameTimer)
+  frameTimer = window.setTimeout(() => {
+    loadFrame('start', timeRange.value[0])
+    // Sample just before the end point; seeking exactly to EOF can yield no frame.
+    loadFrame('end', Math.max(timeRange.value[1] - 0.1, 0))
+  }, 150)
+}
+
+const loadStoryboard = async () => {
+  try {
+    const meta = (await framesApi.getStoryboard(props.videoId)).data
+    storyboard.value = meta
+    if (meta.duration > 0) {
+      videoDuration.value = Math.floor(meta.duration)
+      if (timeRange.value[1] > videoDuration.value) {
+        timeRange.value = [timeRange.value[0], videoDuration.value]
+      }
+      updateTimeStrings()
+      scheduleFrames()
+    }
+    const blob = (await framesApi.getSpriteBlob(props.videoId)).data
+    const url = URL.createObjectURL(new Blob([blob], { type: 'image/jpeg' }))
+    revokeFrame(spriteUrl.value)
+    spriteUrl.value = url
+  } catch {
+    storyboard.value = null
+  }
+}
+
+const clearPreview = () => {
+  if (frameTimer) {
+    window.clearTimeout(frameTimer)
+    frameTimer = null
+  }
+  revokeFrame(spriteUrl.value)
+  revokeFrame(startFrameUrl.value)
+  revokeFrame(endFrameUrl.value)
+  spriteUrl.value = ''
+  startFrameUrl.value = ''
+  endFrameUrl.value = ''
+}
+
+const handleStripClick = (e: MouseEvent) => {
+  const rect = (e.currentTarget as HTMLImageElement).getBoundingClientRect()
+  if (!rect.width || videoDuration.value <= 0) return
+  const t = Math.round(((e.clientX - rect.left) / rect.width) * videoDuration.value)
+  const clamped = Math.min(Math.max(t, 0), Math.max(videoDuration.value - 1, 0))
+  if (Math.abs(clamped - timeRange.value[0]) <= Math.abs(clamped - timeRange.value[1])) {
+    if (clamped < timeRange.value[1]) timeRange.value = [clamped, timeRange.value[1]]
+  } else if (clamped > timeRange.value[0]) {
+    timeRange.value = [timeRange.value[0], clamped]
+  }
+  updateTimeStrings()
+  scheduleFrames()
+}
+
+const previewAtStart = () => {
+  playerRef.value?.seek(timeRange.value[0])
+  playerRef.value?.play()
+}
+
 // Handle time range change from slider
 const handleTimeRangeChange = () => {
   updateTimeStrings()
+  scheduleFrames()
 }
 
 // Handle start time input
@@ -219,6 +326,7 @@ const handleStartTimeInput = () => {
   const seconds = parseTimeString(startTimeStr.value)
   if (seconds !== null && seconds >= 0 && seconds < timeRange.value[1]) {
     timeRange.value = [seconds, timeRange.value[1]]
+    scheduleFrames()
   } else {
     // Reset to current value
     startTimeStr.value = formatTime(timeRange.value[0])
@@ -231,6 +339,7 @@ const handleEndTimeInput = () => {
   const seconds = parseTimeString(endTimeStr.value)
   if (seconds !== null && seconds > timeRange.value[0] && seconds <= videoDuration.value) {
     timeRange.value = [timeRange.value[0], seconds]
+    scheduleFrames()
   } else {
     // Reset to current value
     endTimeStr.value = formatTime(timeRange.value[1])
@@ -346,6 +455,7 @@ const handleSubmit = async () => {
 // Handle close
 const handleClose = () => {
   stopPolling()
+  clearPreview()
   visible.value = false
 
   // Reset state
@@ -368,10 +478,17 @@ watch(visible, (newVal) => {
     videoDuration.value = props.duration || 0
     timeRange.value = [0, videoDuration.value]
     updateTimeStrings()
+    nextTick(() => {
+      loadStoryboard()
+      scheduleFrames()
+    })
   } else {
     stopPolling()
+    clearPreview()
   }
 })
+
+onUnmounted(clearPreview)
 </script>
 
 <style scoped>
@@ -390,11 +507,68 @@ watch(visible, (newVal) => {
   color: #303133;
 }
 
-.video-player {
+.player-wrap {
   width: 100%;
   max-height: 400px;
+  overflow: hidden;
   background: #000;
   border-radius: 4px;
+}
+
+.preview-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.storyboard-block {
+  margin-bottom: 16px;
+}
+
+.storyboard-strip {
+  display: block;
+  width: 100%;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid #ebeef5;
+}
+
+.storyboard-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.frame-preview-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.frame-card-title {
+  font-size: 13px;
+  color: #606266;
+  margin-bottom: 8px;
+}
+
+.frame-image {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #f5f7fa;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.frame-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .timeline-section {
@@ -465,9 +639,18 @@ watch(visible, (newVal) => {
     margin-bottom: 8px !important;
   }
 
-  .video-player {
+  .player-wrap {
     max-height: 240px !important;
     width: 100% !important;
+  }
+
+  .preview-hint {
+    flex-wrap: wrap !important;
+  }
+
+  .frame-preview-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
   }
 
   .timeline-section {
