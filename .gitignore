@@ -34,3 +34,6 @@ backend/data/videos
 # Logs
 *.log
 nul
+
+# WorkBuddy local workspace data
+.workbuddy/

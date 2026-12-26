@@ -119,10 +119,11 @@ async def repair_recording(
     db: AsyncSession = Depends(get_db),
     current_user: Admin = Depends(get_current_user)
 ):
-    """Rebuild the missing MP4 index of an interrupted/failed recording with untrunc.
+    """Repair an interrupted/failed recording.
 
-    untrunc rescans the whole file, so the work runs in the background and the task row
-    is updated with the outcome (see app/services/repair_service.py).
+    Fragmented MP4 files are remuxed with ffmpeg (fast, no reference needed); files
+    without moof fragments fall back to untrunc with a reference recording. Both run in
+    the background and the task row is updated with the outcome (see repair_service.py).
     """
     result = await db.execute(select(RecordTask).where(RecordTask.id == task_id))
     task = result.scalar_one_or_none()
@@ -132,7 +133,8 @@ async def repair_recording(
         raise HTTPException(status_code=400, detail="任务正在录制中，无法修复")
     if not task.file_path or not Path(task.file_path).exists():
         raise HTTPException(status_code=400, detail="录制文件不存在")
-    if not repair_service.find_untrunc():
+    method = repair_service.choose_method(Path(task.file_path))
+    if method == "untrunc" and not repair_service.find_untrunc():
         raise HTTPException(
             status_code=400,
             detail="未配置 untrunc：设置 UNTRUNC_BIN 或将 untrunc 放入容器 PATH"
@@ -140,7 +142,11 @@ async def repair_recording(
     if repair_service.is_repairing(task_id):
         raise HTTPException(status_code=400, detail="修复已在进行中")
 
-    task.error_message = "repair running: untrunc is rebuilding the index (this can take a while)"
+    task.error_message = (
+        "repair running: remuxing fragmented MP4 (fast, no reference needed)"
+        if method == "remux"
+        else "repair running: untrunc is rebuilding the index (this can take a while)"
+    )
     await db.commit()
     await db.refresh(task)
 

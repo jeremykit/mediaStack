@@ -30,6 +30,19 @@ class MediaInfo:
     error: Optional[str] = None
 
 
+def is_fragmented(path: Path) -> bool:
+    """Check whether an MP4 carries moof fragments (can be remuxed without untrunc)."""
+    try:
+        size = path.stat().st_size
+        if size == 0:
+            return False
+        with open(path, "rb") as handle:
+            return b"moof" in handle.read(min(HEAD_BYTES, size))
+    except OSError as exc:
+        logger.warning("cannot inspect %s: %s", path, exc)
+        return False
+
+
 def has_index(path: Path) -> bool:
     """Cheap guess whether the file carries an index (moov at head/tail, or moof fragments)."""
     try:
@@ -107,3 +120,30 @@ async def probe(path: Optional[Path], timeout: float = PROBE_TIMEOUT) -> MediaIn
                          error="no audio or video stream found")
 
     return MediaInfo(ok=True, duration=duration, has_video=has_video, has_audio=has_audio)
+
+
+async def decode_verified(path: Path, timeout: float = 600.0) -> tuple[Optional[bool], Optional[str]]:
+    """Full-decode a file with ffmpeg, returning (error_free, error_detail).
+
+    `None` means the check could not finish (timeout / ffmpeg missing) - it is not treated
+    as a hard failure so long recordings are not discarded because of a slow verification.
+    """
+    cmd = ["ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-i", str(path), "-f", "null", "-"]
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+    except OSError as exc:
+        return None, f"cannot run ffmpeg: {exc}"
+
+    try:
+        _, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        return None, f"decode check timed out after {timeout:.0f}s"
+
+    errors = [line.strip() for line in stderr.decode(errors="replace").splitlines() if line.strip()]
+    if process.returncode != 0 or errors:
+        return False, errors[-1] if errors else f"ffmpeg decode exit code {process.returncode}"
+    return True, None

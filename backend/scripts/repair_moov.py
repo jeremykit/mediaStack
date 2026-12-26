@@ -36,6 +36,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, help="output path (defaults to <broken>_fixed.mp4)")
     parser.add_argument("--untrunc", help="path to the untrunc binary (defaults to UNTRUNC_BIN / PATH)")
     parser.add_argument("--extra-args", help="extra untrunc flags, e.g. '-sv'")
+    parser.add_argument("--method", choices=["auto", "remux", "untrunc"], default="auto",
+                        help="repair strategy (default: auto = remux for fragmented MP4, else untrunc)")
     args = parser.parse_args()
 
     if not args.task_id and not args.broken:
@@ -51,18 +53,29 @@ async def run(args: argparse.Namespace) -> int:
     if args.extra_args:
         settings.untrunc_args = args.extra_args
 
-    if not repair_service.find_untrunc():
+    needs_untrunc = args.method == "untrunc" or (
+        args.method == "auto" and args.broken and not media_probe.is_fragmented(args.broken)
+    )
+    if needs_untrunc and not repair_service.find_untrunc():
         print("error: untrunc not found - pass --untrunc or set UNTRUNC_BIN", file=sys.stderr)
         return 1
 
     if args.task_id:
-        result = await repair_service.repair_task(args.task_id, reference=args.reference)
+        result = await repair_service.repair_task(
+            args.task_id, reference=args.reference, method=args.method
+        )
     else:
         broken = args.broken.resolve()
         output = (args.output or repair_service.fixed_path_for(broken)).resolve()
-        result = await repair_service.repair_file(
-            broken, args.reference.resolve(), output=output, allow_outside=True
+        use_remux = args.method == "remux" or (
+            args.method == "auto" and media_probe.is_fragmented(broken)
         )
+        if use_remux:
+            result = await repair_service.remux_file(broken, output=output, allow_outside=True)
+        else:
+            result = await repair_service.repair_file(
+                broken, args.reference.resolve(), output=output, allow_outside=True
+            )
 
     if result.ok:
         info = await media_probe.probe(result.output)

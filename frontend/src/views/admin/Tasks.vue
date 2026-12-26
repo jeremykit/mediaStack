@@ -202,7 +202,7 @@ const handleStop = async (row: Task & { stopping?: boolean }) => {
 const handleRepair = async (row: Task & { repairing?: boolean }) => {
   try {
     await ElMessageBox.confirm(
-      `将使用 untrunc + 同源参考录制重建索引，原文件不会被修改（耗时可能较长）。确定修复任务 ${row.id} 吗？`,
+      `分片 MP4 将用 FFmpeg 无损转封装修复（无需参考文件，秒级完成）；普通 MP4 缺索引则使用 untrunc + 同源参考录制。原文件不会被修改。确定修复任务 ${row.id} 吗？`,
       '确认修复',
       { confirmButtonText: '开始修复', cancelButtonText: '取消', type: 'warning' }
     )

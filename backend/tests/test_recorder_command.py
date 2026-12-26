@@ -1,8 +1,7 @@
-"""录制命令与看门狗测试。
+"""录制命令、断流看门狗与转封装测试。
 
-对应 2026-10-10 线上事故：录制进程在 FFmpeg 写完 moov 之前被杀，留下
-`ftyp + free + mdat(size=0)` 且没有索引的文件，播放器报 "moov atom not found"。
-修复后录制改成分片 MP4（无需收尾步骤），并放宽停止超时、加空闲看门狗。
+对应 2026-10-10 线上事故（录制进程在 FFmpeg 写完 moov 之前被杀）以及 2026-12-25
+HLS/TS 源 ADTS AAC 直接写入 MP4 导致的 Conversion failed。
 """
 import asyncio
 import types
@@ -30,13 +29,15 @@ def _command(**overrides) -> list:
 
 
 def test_fragmented_recording_needs_no_finalize_step():
-    cmd = _command(record_fragmented_mp4=True, record_fragment_duration_us=4_000_000)
+    cmd = _command(record_fragmented_mp4=True, record_fragment_duration_us=2_000_000)
     assert cmd[0] == "ffmpeg"
     assert "-nostdin" in cmd
+    assert "-progress" in cmd and cmd[cmd.index("-progress") + 1] == "pipe:1"
+    assert cmd[cmd.index("-bsf:a") + 1] == "aac_adtstoasc"
     assert cmd[cmd.index("-movflags") + 1] == "+frag_keyframe+empty_moov+default_base_moof"
     assert "+faststart" not in cmd, "faststart would add a full-file rewrite on exit"
-    assert cmd[cmd.index("-frag_duration") + 1] == "4000000"
-    assert cmd[cmd.index("-min_frag_duration") + 1] == "2000000"
+    assert cmd[cmd.index("-frag_duration") + 1] == "2000000"
+    assert cmd[cmd.index("-min_frag_duration") + 1] == "1000000"
     assert cmd[-1] == str(OUTPUT)
     assert cmd.count("-i") == 1 and URL in cmd
 
@@ -63,6 +64,31 @@ def test_free_space_guard_blocks_recording_when_storage_is_low(monkeypatch):
 
     monkeypatch.setattr(settings, "record_min_free_mb", 0)
     RecorderService.ensure_free_space()  # disabled -> must not raise
+
+
+def test_parse_progress_time():
+    assert RecorderService._parse_progress_time("out_time_us=2040000") == 2040000
+    assert RecorderService._parse_progress_time("out_time_us=N/A") is None
+    assert RecorderService._parse_progress_time("frame=19") is None
+
+
+def test_mux_errors_are_distinguished_from_graceful_stop():
+    assert any(m in "Malformed AAC bitstream detected ... Conversion failed!" for m in recorder.MUX_ERROR_MARKERS)
+    assert not any(m in "Exiting normally, received signal 15." for m in recorder.MUX_ERROR_MARKERS)
+
+    from app.models import TaskStatus
+    status, message = RecorderService._classify_exit(
+        53, 255, "Malformed AAC bitstream detected ... Conversion failed!"
+    )
+    assert status == TaskStatus.failed
+    assert "Conversion failed" in message
+
+    RecorderService._stopping.add(54)
+    try:
+        status, _ = RecorderService._classify_exit(54, 255, "Exiting normally, received signal 15.")
+        assert status == TaskStatus.interrupted
+    finally:
+        RecorderService._stopping.discard(54)
 
 
 class _FakeProcess:
@@ -100,3 +126,28 @@ def test_idle_watchdog_can_be_disabled(monkeypatch, tmp_path):
     asyncio.run(asyncio.wait_for(RecorderService._watch_progress(8, output, process), timeout=5))
 
     assert process.terminated is False
+
+
+def test_progress_advance_prevents_false_positive(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "record_idle_timeout", 1)
+    monkeypatch.setattr(settings, "record_idle_check_interval", 1)
+
+    output = tmp_path / "record.mp4"
+    output.write_bytes(b"0" * 32)
+    process = _FakeProcess()
+    state = {"last_time_us": -1, "last_advance": asyncio.get_running_loop().time()}
+
+    async def scenario():
+        async def advance():
+            for _ in range(3):
+                await asyncio.sleep(0.4)
+                state["last_advance"] = asyncio.get_running_loop().time()
+
+        driver = asyncio.create_task(advance())
+        watcher = asyncio.create_task(RecorderService._watch_progress(9, output, process, state))
+        await asyncio.sleep(2.2)
+        watcher.cancel()
+        await driver
+        assert process.terminated is False, "progress was advancing, watchdog must not stop"
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=10))

@@ -21,8 +21,8 @@ import time
 
 import psutil
 
-RECORD_OUTPUT_RE = re.compile(r"record_\d{8}_\d{6}\.mp4$")
-DEFAULT_TIMEOUT = 120
+RECORD_OUTPUT_RE = re.compile(r"record_\d{8}_\d{6}(?:_\d+)?\.mp4$")
+DEFAULT_TIMEOUT = 30
 
 
 def default_timeout() -> int:
@@ -62,7 +62,7 @@ def main() -> int:
     parser.add_argument("--stop", action="store_true",
                         help="send SIGTERM to running recordings and wait for them to finalize")
     parser.add_argument("--timeout", type=int, default=default_timeout(),
-                        help="seconds to wait for FFmpeg to finalize (default: RECORD_STOP_TIMEOUT or 120)")
+                        help="seconds to wait for FFmpeg to finalize (default: RECORD_STOP_TIMEOUT or 30)")
     args = parser.parse_args()
 
     recordings = find_recordings()

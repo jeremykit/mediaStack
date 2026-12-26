@@ -138,13 +138,17 @@ Access the application at `http://localhost`.
 ## Important Implementation Details
 
 **FFmpeg Recording:**
-- Command is built by `RecorderService._build_command()`: `ffmpeg -nostdin -rw_timeout <RECORD_IO_TIMEOUT_US> -i <url> -c copy -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration <RECORD_FRAGMENT_DURATION_US> -min_frag_duration <half of it> <output>`
+- Command is built by `RecorderService._build_command()`: `ffmpeg -nostdin -rw_timeout <RECORD_IO_TIMEOUT_US> -i <url> -bsf:a aac_adtstoasc -c copy -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration <RECORD_FRAGMENT_DURATION_US> -min_frag_duration <half of it> -progress pipe:1 <output>`
+- `-bsf:a aac_adtstoasc` is mandatory for HLS/TS (ADTS AAC) sources: without it the MP4 muxer rejects the first audio packet with `Malformed AAC bitstream detected` / `Operation not permitted` / `Conversion failed`. It is a no-op for streams already carrying an ASC.
 - Recordings are **fragmented MP4**: the index (`moov`) is written up front and every fragment carries its own index, so a recording whose FFmpeg process is killed mid-write stays playable (worst case the last fragment). A plain MP4 only becomes playable after FFmpeg exits and writes `moov`; that is why `+faststart` is no longer used for recording (it also adds a full-file rewrite on exit).
 - Set `RECORD_FRAGMENTED_MP4=false` to fall back to the legacy `-movflags +faststart` mode (interruption then leaves a file without `moov`, repairable only with untrunc + a reference file).
 - Process management in `RecorderService._processes` / `_tasks` (task_id -> Process / asyncio task)
-- Graceful shutdown: SIGTERM, wait `RECORD_STOP_TIMEOUT` (default 120s) for FFmpeg to finalize, then SIGKILL. `RecorderService.shutdown_all()` runs from the FastAPI lifespan shutdown so deploys/restarts finalize recordings instead of leaving them without an index.
+- Upstream stall detection: `-progress pipe:1` is consumed by `_drain_progress()`; `_watch_progress()` stops the recording when neither `out_time_us` nor output size advances for `RECORD_IDLE_TIMEOUT` (default 45s). This covers dead-but-open RTMP connections and HLS playlist polling.
+- Exit code 255 is ambiguous (both SIGTERM and `Task finished with error code: -1`). Status is decided from `_stopping` / `_idle_stop` / `_forced_kill` markers plus `MUX_ERROR_MARKERS` in stderr, so muxer errors become `failed` with the real error message instead of `interrupted`.
+- Post-recording remux (`_remux_recording()`, enabled by `RECORD_REMUX_ENABLED`): once FFmpeg exits, the fragmented file is losslessly remuxed with `-c copy -movflags +faststart` to a temp file, verified by `media_probe.probe()` and `media_probe.decode_verified()` (full `ffmpeg -v error -f null -`), and atomically replaced in place. Result is a standard moov-at-front MP4 that video editors and nginx-vod handle reliably. A failed remux leaves the playable fragmented file untouched.
+- Graceful shutdown: SIGTERM, wait `RECORD_STOP_TIMEOUT` (default 30s) for FFmpeg to finalize, then SIGKILL. `RecorderService.shutdown_all()` runs from the FastAPI lifespan shutdown so deploys/restarts finalize recordings instead of leaving them without an index.
 - Per-task FFmpeg log: `<RECORD_LOG_DIR>/record_<task_id>.log` (full stderr); the last 500 characters are also stored in `record_tasks.error_message`
-- Duration extraction via ffprobe after recording completes
+- Duration extraction via ffprobe and full-decode verification after recording completes
 - `docker compose exec -T mediastack-server python scripts/active_recordings.py [--stop]` lists/stops running recordings; the deploy scripts run it before `docker compose down`
 
 **Recording Integrity & Repair:**
@@ -203,11 +207,13 @@ Access the application at `http://localhost`.
 - FFmpeg command construction in `_build_command()`
 - Process lifecycle management in `start_recording()`, `stop_recording()` and `shutdown_all()`
 
-**Repairing a Recording That Has No Index:**
-1. Symptom: the task is `failed`/`interrupted`, `error_message` says "output file is not playable", and ffmpeg reports `moov atom not found`.
-2. Pick a playable recording of the same source as reference (`repair_service.choose_reference()` does this automatically, newest first).
-3. Run the repair: admin task list 修复 button, `POST /api/tasks/{id}/repair`, or `python scripts/repair_moov.py --task-id <id>`.
-4. The result is `<name>_fixed.mp4` next to the damaged file; the original is left untouched. For a task-driven repair the DB is repointed automatically, for a CLI file-mode repair put the file back in place manually (see `docs/plans/2026-10-10-recording-moov-missing-postmortem.md` section 4).
+**Repairing an Interrupted Recording:**
+1. Symptom: the task is `failed`/`interrupted`, `error_message` says "output file is not playable", or the file has a trailing partial fragment.
+2. The 修复 button / `POST /api/tasks/{id}/repair` / `python scripts/repair_moov.py` auto-route via `repair_service.choose_method()`:
+   - Fragmented MP4 (contains `moof`) → `repair_service.remux_file()`: `ffmpeg -i broken.mp4 -c copy -movflags +faststart fixed.mp4`, verified with `ffprobe` + full decode. **No reference file and no untrunc required** (fast, seconds).
+   - Progressive MP4 missing `moov` → `repair_service.repair_file()` with untrunc + a reference recording of the same source (`repair_service.choose_reference()` picks the newest playable one).
+3. The result is `<name>_fixed.mp4` next to the damaged file; the original is left untouched. For a task-driven repair the DB is repointed automatically, for a CLI file-mode repair put the file back in place manually (see `docs/plans/2026-10-10-recording-moov-missing-postmortem.md` section 4).
+4. `--method remux|untrunc|auto` on the CLI forces a strategy when needed.
 
 ## Testing
 
@@ -219,8 +225,9 @@ pytest
 
 Test configuration in `backend/pytest.ini`. Test fixtures in `backend/tests/conftest.py`.
 
-- `tests/test_recorder_command.py` - the FFmpeg command (fragmented flags, no `+faststart`, rollback switch), the free-space guard and the idle watchdog.
+- `tests/test_recorder_command.py` - the FFmpeg command (`-bsf:a aac_adtstoasc`, `-progress pipe:1`, fragmented flags, no `+faststart`, rollback switch), the free-space guard, progress parsing and the idle watchdog.
 - `tests/test_recording_recovery.py` - `media_probe.has_index()`/`probe()` and `reconcile_recordings()` against real ffmpeg-produced samples; the module skips itself when ffmpeg/ffprobe are unavailable.
+- `tests/test_repair_remux.py` - `media_probe.is_fragmented()`, `repair_service.choose_method()` and `remux_file()` without untrunc/reference.
 
 ## Security Notes
 

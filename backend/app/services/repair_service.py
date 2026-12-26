@@ -1,12 +1,12 @@
-"""Rebuild a missing MP4 index (moov) with untrunc.
+"""Repair an interrupted recording.
 
-A recording killed before FFmpeg wrote its index keeps all of its media data in `mdat`
-but cannot be played (ffmpeg reports "moov atom not found"). untrunc
-(https://github.com/anthwlock/untrunc) rebuilds the index by matching the damaged file
-against a reference recording of the same source.
+Fragmented MP4 (contains `moof`) is repaired by a lossless ffmpeg remux
+(`-c copy -movflags +faststart`), which needs no reference file and no untrunc.
+Progressive MP4 missing its `moov` falls back to untrunc
+(https://github.com/anthwlock/untrunc) with a reference recording of the same source.
 
 The damaged file is never modified: the repaired copy is written next to it with a
-`_fixed` suffix, verified with ffprobe, and only then is the database updated.
+`_fixed` suffix, verified with ffprobe + full decode, and only then is the database updated.
 """
 import asyncio
 import logging
@@ -43,6 +43,7 @@ class RepairResult:
     message: str
     output: Optional[Path] = None
     duration: Optional[int] = None
+    method: str = ""
 
 
 def find_untrunc() -> Optional[str]:
@@ -53,6 +54,11 @@ def find_untrunc() -> Optional[str]:
             return str(candidate)
         logger.warning("configured untrunc binary does not exist: %s", settings.untrunc_bin)
     return shutil.which("untrunc")
+
+
+def choose_method(broken: Path) -> str:
+    """Pick 'remux' for fragmented MP4 (fast, no reference), 'untrunc' otherwise."""
+    return "remux" if media_probe.is_fragmented(broken) else "untrunc"
 
 
 def fixed_path_for(broken: Path) -> Path:
@@ -86,6 +92,68 @@ async def choose_reference(
         if info.ok:
             return candidate
     return None
+
+
+async def remux_file(
+    broken: Path,
+    output: Optional[Path] = None,
+    allow_outside: bool = False,
+) -> RepairResult:
+    """Rebuild a standard moov-at-front MP4 from a fragmented recording with ffmpeg.
+
+    Requires no reference file and no untrunc. `broken` is never modified; the repaired
+    copy is verified with ffprobe and a full decode before anything is reported as fixed.
+    """
+    broken = broken.resolve()
+    output = (output or fixed_path_for(broken)).resolve()
+    if not broken.exists():
+        return RepairResult(False, f"damaged file not found: {broken}")
+    if output == broken:
+        return RepairResult(False, "refusing to overwrite the damaged file")
+    if not allow_outside and not _same_directory(output, broken):
+        return RepairResult(False, f"output must be written next to the damaged file ({broken.parent})")
+
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+        "-i", str(broken), "-c", "copy", "-movflags", "+faststart", str(output),
+    ]
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+    except OSError as exc:
+        return RepairResult(False, f"cannot run ffmpeg: {exc}")
+
+    try:
+        _, stderr = await asyncio.wait_for(process.communicate(), timeout=settings.record_remux_timeout)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        output.unlink(missing_ok=True)
+        return RepairResult(False, f"remux timed out after {settings.record_remux_timeout}s")
+
+    if process.returncode != 0:
+        lines = [line.strip() for line in stderr.decode(errors="replace").splitlines() if line.strip()]
+        output.unlink(missing_ok=True)
+        return RepairResult(
+            False, f"remux failed (exit code {process.returncode}): {lines[-1] if lines else 'unknown error'}"
+        )
+    if not output.exists() or output.stat().st_size == 0:
+        return RepairResult(False, f"remux did not produce {output}")
+
+    info = await media_probe.probe(output)
+    if not info.ok:
+        output.unlink(missing_ok=True)
+        return RepairResult(False, f"remuxed file is still unplayable: {info.error}")
+    decode_ok, detail = await media_probe.decode_verified(output)
+    if decode_ok is False:
+        output.unlink(missing_ok=True)
+        return RepairResult(False, f"remuxed file failed decode check: {detail}")
+
+    return RepairResult(
+        True, f"repaired by ffmpeg remux ({info.duration or 0}s)",
+        output=output, duration=info.duration, method="remux"
+    )
 
 
 async def repair_file(
@@ -144,20 +212,22 @@ async def repair_file(
     return RepairResult(True, f"repaired ({info.duration or 0}s)", output=output, duration=info.duration)
 
 
-async def repair_task(task_id: int, reference: Optional[Path] = None) -> RepairResult:
+async def repair_task(
+    task_id: int, reference: Optional[Path] = None, method: str = "auto"
+) -> RepairResult:
     """Repair the file of one recording task and persist the outcome."""
-    from app.database import async_session
-
     if task_id in _repairing:
         return RepairResult(False, f"repair for task {task_id} is already running")
     _repairing.add(task_id)
     try:
-        return await _repair_task(task_id, reference)
+        return await _repair_task(task_id, reference, method)
     finally:
         _repairing.discard(task_id)
 
 
-async def _repair_task(task_id: int, reference: Optional[Path] = None) -> RepairResult:
+async def _repair_task(
+    task_id: int, reference: Optional[Path] = None, method: str = "auto"
+) -> RepairResult:
     from app.database import async_session
 
     async with async_session() as db:
@@ -169,14 +239,22 @@ async def _repair_task(task_id: int, reference: Optional[Path] = None) -> Repair
             return RepairResult(False, f"task {task_id} has no file path")
 
         broken = Path(task.file_path)
-        reference = reference or await choose_reference(db, task.source_id, broken)
-        if not reference:
-            return RepairResult(
-                False,
-                "no playable reference recording found for this source; pass one explicitly",
-            )
+        chosen = choose_method(broken) if method == "auto" else method
+        if chosen == "remux":
+            logger.info("repairing %s by remuxing fragmented MP4 (no reference needed)", broken)
+            outcome = await remux_file(broken)
+            detail = "index rebuilt by ffmpeg remux (fragmented MP4, no reference needed)"
+        else:
+            reference = reference or await choose_reference(db, task.source_id, broken)
+            if not reference:
+                return RepairResult(
+                    False,
+                    "no playable reference recording found for this source; pass one explicitly",
+                )
+            outcome = await repair_file(broken, reference)
+            outcome.method = "untrunc"
+            detail = f"index rebuilt with untrunc (reference: {Path(reference).name})"
 
-        outcome = await repair_file(broken, reference)
         if not outcome.ok:
             task.error_message = f"repair failed: {outcome.message}"
             await db.commit()
@@ -188,8 +266,7 @@ async def _repair_task(task_id: int, reference: Optional[Path] = None) -> Repair
         task.duration = outcome.duration
         task.ended_at = task.ended_at or datetime.now()
         task.error_message = (
-            f"index rebuilt with untrunc (reference: {Path(reference).name}); "
-            f"repaired file: {output.name}; damaged original kept"
+            f"{detail}; repaired file: {output.name}; damaged original kept"
         )
 
         video_result = await db.execute(select(VideoFile).where(VideoFile.task_id == task.id))
