@@ -1,0 +1,3246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaStack · 中间裁剪编辑器方案原型</title>
+<style>
+  /* ============================================================
+     Design tokens — MediaStack "TRIM DESK" 精密剪辑台
+     方向：工业实用 / 高密度仪表感，锁定现有产品深蓝 + 绯红 + 紫罗兰
+     记忆点：rubylith 式红膜遮罩 + "成片结构" 拼缝带
+     ============================================================ */
+  :root {
+    --bg-0: #060912;
+    --bg-1: #0a0f1c;
+    --surface-0: #0d1322;
+    --surface-1: #11192b;
+    --surface-2: #17213a;
+    --line-1: rgba(255, 255, 255, 0.07);
+    --line-2: rgba(255, 255, 255, 0.12);
+    --line-3: rgba(255, 255, 255, 0.2);
+
+    --text-1: #f2f5fa;
+    --text-2: #b9c4d7;
+    --text-3: #8b97ad;
+
+    --crimson: #e94560;
+    --crimson-hi: #ff6b82;
+    --crimson-soft: #ffd0d8;
+    --violet: #8b5cf6;
+    --violet-hi: #a78bfa;
+    --violet-soft: #ede9fe;
+    --green: #34d399;
+    --green-soft: #a7f3d0;
+    --grad-action: linear-gradient(135deg, #c92c4c 0%, #7c3aed 100%);
+
+    --radius-sm: 6px;
+    --radius-md: 9px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+
+    --shadow-1: 0 2px 8px rgba(0, 0, 0, 0.28);
+    --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.4);
+    --shadow-3: 0 36px 90px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.45);
+
+    --font-display: 'Bahnschrift', 'DIN Alternate', 'Microsoft YaHei UI', sans-serif;
+    --font-mono: 'Consolas', 'Cascadia Mono', 'SF Mono', 'Menlo', monospace;
+    --font-zh: 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --dur-fast: 160ms;
+    --dur-base: 300ms;
+    --dur-slow: 640ms;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { min-height: 100%; }
+
+  body {
+    margin: 0;
+    color: var(--text-1);
+    font-family: var(--font-zh);
+    font-size: 14px;
+    line-height: 1.5;
+    background:
+      radial-gradient(920px 560px at 8% -12%, rgba(233, 69, 96, 0.22), transparent 62%),
+      radial-gradient(820px 640px at 98% 4%, rgba(139, 92, 246, 0.2), transparent 60%),
+      radial-gradient(1000px 700px at 50% 118%, rgba(59, 130, 246, 0.11), transparent 64%),
+      var(--bg-0);
+    overflow-x: hidden;
+  }
+
+  /* Atmosphere: engineering grid + film grain */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+      linear-gradient(rgba(233, 69, 96, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(139, 92, 246, 0.045) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(ellipse 78% 62% at 50% 42%, black 25%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 78% 62% at 50% 42%, black 25%, transparent 100%);
+  }
+
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.035;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 22px 16px;
+  }
+
+  .page-head {
+    width: 960px;
+    max-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+
+  .ph-left { display: inline-flex; align-items: center; gap: 8px; }
+  .ph-mark {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--crimson);
+    box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.18), 0 0 12px rgba(233, 69, 96, 0.8);
+  }
+  .page-head b { color: var(--text-2); font-weight: 700; }
+  .ph-right { display: inline-flex; gap: 6px; align-items: center; }
+
+  /* ============================================================
+     Dialog shell
+     ============================================================ */
+  .dialog {
+    width: 960px;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 78px);
+    display: flex;
+    flex-direction: column;
+    background:
+      radial-gradient(700px 300px at 85% -10%, rgba(139, 92, 246, 0.14), transparent 70%),
+      radial-gradient(600px 260px at 6% 0%, rgba(233, 69, 96, 0.12), transparent 70%),
+      linear-gradient(180deg, #101728 0%, #0c1220 58%, #0b101d 100%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-3), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    position: relative;
+    overflow: hidden;
+    color-scheme: dark;
+  }
+
+  .dialog::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 24px; right: 24px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 107, 130, 0.75) 22%, rgba(167, 139, 250, 0.7) 62%, transparent);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  /* 模式驱动的语义强调色：保留=紫罗兰，移除=绯红 */
+  .dialog[data-mode="keep"] { --mode-accent: var(--violet-hi); --mode-accent-rgb: 167, 139, 250; }
+  .dialog[data-mode="remove"] { --mode-accent: var(--crimson-hi); --mode-accent-rgb: 255, 107, 130; }
+
+  /* Header */
+  .dlg-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 20px 24px 16px;
+    flex-shrink: 0;
+  }
+
+  .head-badge {
+    width: 44px; height: 44px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    color: var(--crimson-hi);
+    background:
+      linear-gradient(180deg, rgba(233, 69, 96, 0.2), rgba(233, 69, 96, 0.06));
+    border: 1px solid rgba(255, 107, 130, 0.34);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 20px rgba(233, 69, 96, 0.16);
+  }
+  .head-badge svg { width: 22px; height: 22px; }
+
+  .head-main { flex: 1; min-width: 0; }
+  .head-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .dlg-title {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    line-height: 1.2;
+    color: #fff;
+  }
+  .head-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.16em;
+    color: var(--text-3);
+    border: 1px solid var(--line-2);
+    border-radius: 999px;
+    padding: 2px 7px;
+  }
+  .head-meta {
+    margin: 4px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .head-meta .file-name {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 34ch;
+  }
+  .head-meta b { color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .head-meta .sep { opacity: 0.45; }
+
+  .icon-btn {
+    width: 40px; height: 40px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, 0.06); color: #fff; border-color: var(--line-1); }
+  .icon-btn svg { width: 17px; height: 17px; }
+  .icon-btn:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+
+  .dlg-body {
+    padding: 0 24px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex: 1;
+    min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  .dlg-body::-webkit-scrollbar { width: 8px; }
+  .dlg-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+
+  /* ============================================================
+     Mode bar
+     ============================================================ */
+  .mode-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 12px;
+  }
+
+  .mode-tabs {
+    display: flex;
+    gap: 8px;
+    padding: 4px;
+    border-radius: 13px;
+    background: rgba(6, 9, 18, 0.55);
+    border: 1px solid var(--line-1);
+  }
+
+  .mode-tab {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 42px;
+    padding: 5px 13px 5px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    text-align: left;
+    transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .mode-tab:hover { color: var(--text-2); background: rgba(255, 255, 255, 0.035); }
+  .mode-tab:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+  .mode-tab .glyph { width: 34px; height: 20px; flex-shrink: 0; }
+  .mode-tab .tab-copy { display: flex; flex-direction: column; line-height: 1.2; }
+  .mode-tab .tab-copy b { font-size: 13px; font-weight: 600; letter-spacing: 0.01em; }
+  .mode-tab .tab-copy small { font-size: 10.5px; color: var(--text-3); margin-top: 2px; white-space: nowrap; }
+  .mode-tab.active { color: #fff; }
+  .mode-tab[data-mode="keep"].active {
+    background: linear-gradient(180deg, rgba(139, 92, 246, 0.22), rgba(139, 92, 246, 0.08));
+    border-color: rgba(167, 139, 250, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .mode-tab[data-mode="keep"].active .glyph { color: var(--violet-hi); }
+  .mode-tab[data-mode="remove"].active {
+    background: linear-gradient(180deg, rgba(233, 69, 96, 0.22), rgba(233, 69, 96, 0.07));
+    border-color: rgba(255, 107, 130, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .mode-tab[data-mode="remove"].active .glyph { color: var(--crimson-hi); }
+  .mode-tab[data-mode="remove"] .glyph .cut-x { stroke: #ff6b82; stroke-opacity: 0.55; }
+  .mode-tab[data-mode="remove"].active .glyph .cut-x { stroke-opacity: 1; }
+
+  .mode-hint {
+    margin: 0;
+    flex: 1;
+    font-size: 12px;
+    color: var(--text-3);
+    line-height: 1.45;
+  }
+  .mode-hint b { color: var(--text-2); font-weight: 500; }
+
+  /* ============================================================
+     Monitor (preview + transport deck)
+     ============================================================ */
+  .monitor {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line-1);
+    background: rgba(8, 12, 22, 0.66);
+    overflow: hidden;
+    box-shadow: var(--shadow-1);
+  }
+
+  .stage {
+    position: relative;
+    height: clamp(158px, 25vh, 226px);
+    background: #05070d;
+    overflow: hidden;
+  }
+  #stageCanvas { display: block; width: 100%; height: 100%; }
+
+  .stage-top {
+    position: absolute;
+    top: 10px; left: 12px; right: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .stage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(5, 8, 15, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(8px);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .stage-chip em { font-style: normal; color: var(--text-3); }
+  .stage-chip .live-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--crimson-hi);
+    box-shadow: 0 0 8px rgba(255, 107, 130, 0.9);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  .stage-chip.right { color: var(--text-1); border-color: rgba(var(--mode-accent-rgb), 0.36); }
+  .stage-chip.right b { font-weight: 700; color: var(--mode-accent); }
+
+  .stage-id {
+    position: absolute;
+    right: 16px;
+    bottom: 12px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    color: rgba(255, 255, 255, 0.5);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+    pointer-events: none;
+  }
+
+  .seam-flash {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%) scale(0.94);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(10, 8, 20, 0.86);
+    border: 1px solid rgba(255, 107, 130, 0.55);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 0 4px rgba(233, 69, 96, 0.1);
+    color: #ffe3e8;
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 220ms ease, transform 260ms var(--ease-out);
+    backdrop-filter: blur(10px);
+    z-index: 3;
+  }
+  .seam-flash.show { opacity: 1; visibility: visible; transform: translate(-50%, -50%) scale(1); }
+  .seam-flash svg { width: 15px; height: 15px; color: var(--crimson-hi); }
+  .seam-flash b { color: #fff; font-family: var(--font-mono); font-weight: 700; }
+
+  .stage.seam-hit #stageCanvas { animation: seamPulse 380ms ease-out; }
+  @keyframes seamPulse {
+    0% { filter: brightness(1); }
+    35% { filter: brightness(1.5) saturate(1.2); }
+    100% { filter: brightness(1); }
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+
+  /* Transport deck */
+  .transport {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--line-1);
+    background: linear-gradient(180deg, rgba(13, 19, 34, 0.96), rgba(10, 15, 27, 0.96));
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .transport-progress {
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .transport-progress i {
+    display: block; height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--crimson-hi), var(--violet-hi));
+    box-shadow: 0 0 10px rgba(255, 107, 130, 0.6);
+  }
+
+  .play-btn {
+    width: 44px; height: 44px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: linear-gradient(145deg, rgba(233, 69, 96, 0.95), rgba(139, 92, 246, 0.95));
+    color: #fff;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(233, 69, 96, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    transition: transform var(--dur-fast), box-shadow var(--dur-fast), filter var(--dur-fast);
+  }
+  .play-btn:hover { transform: scale(1.04); filter: brightness(1.08); }
+  .play-btn:active { transform: scale(0.97); }
+  .play-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .play-btn svg { width: 16px; height: 16px; }
+  .play-btn .ico-pause { display: none; }
+  .play-btn.playing .ico-play { display: none; }
+  .play-btn.playing .ico-pause { display: block; }
+
+  .tc-block { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+  .tc-current {
+    font-family: var(--font-display);
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  .tc-total {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .preview-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 2px;
+    font-size: 10.5px;
+    color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 16ch;
+  }
+  .preview-label.active { color: var(--mode-accent); }
+
+  .preview-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .mini-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line-2);
+    background: rgba(255, 255, 255, 0.025);
+    color: var(--text-2);
+    font-family: var(--font-zh);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+  }
+  .mini-btn svg { width: 11px; height: 11px; opacity: 0.8; }
+  .mini-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: #fff; border-color: var(--line-3); }
+  .mini-btn:active:not(:disabled) { transform: translateY(1px); }
+  .mini-btn:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+  .mini-btn:disabled { opacity: 0.36; cursor: not-allowed; }
+  .mini-btn.seam {
+    border-color: rgba(167, 139, 250, 0.42);
+    background: rgba(139, 92, 246, 0.13);
+    color: var(--violet-soft);
+  }
+  .mini-btn.seam:hover { background: rgba(139, 92, 246, 0.22); border-color: rgba(167, 139, 250, 0.7); color: #fff; }
+  .mini-btn.active { border-color: rgba(var(--mode-accent-rgb), 0.6); color: #fff; background: rgba(var(--mode-accent-rgb), 0.15); }
+
+  /* ============================================================
+     Timeline
+     ============================================================ */
+  .timeline {
+    margin-top: 14px;
+    padding: 13px 14px 12px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line-1);
+    background: rgba(8, 12, 22, 0.5);
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .sec-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sec-label .idx {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--text-3);
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    padding: 1px 5px;
+    letter-spacing: 0.08em;
+  }
+  .sec-label h2 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--text-1);
+    white-space: nowrap;
+  }
+  .sec-sub {
+    font-size: 11px;
+    color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sec-sub kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-2);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+
+  .tl-inner { padding: 0 11px; }
+
+  .strip-wrap {
+    position: relative;
+    height: 58px;
+    border-radius: 9px;
+    overflow: hidden;
+    border: 1px solid var(--line-2);
+    background: #060910;
+    cursor: crosshair;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  #stripCanvas { display: block; width: 100%; height: 100%; }
+
+  .strip-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .ov {
+    position: absolute;
+    top: 0; bottom: 0;
+    pointer-events: none;
+  }
+  .ov-dim-l, .ov-dim-r { background: rgba(4, 7, 13, 0.72); }
+  .ov-keep {
+    box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.85);
+    border-radius: 5px;
+    background: linear-gradient(180deg, rgba(139, 92, 246, 0.12), rgba(139, 92, 246, 0.02));
+  }
+  .ov-kept {
+    background: linear-gradient(180deg, rgba(139, 92, 246, 0.15) 0%, rgba(139, 92, 246, 0.02) 55%);
+    box-shadow: inset 0 -3px 0 0 var(--violet-hi);
+  }
+
+  /* 多段移除切块：可点击选中，当前切段高亮，编号徽标贴底居中 */
+  .cut-zone {
+    position: absolute;
+    top: 0; bottom: 0;
+    pointer-events: auto;
+    cursor: pointer;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 5px;
+    overflow: hidden;
+    background:
+      repeating-linear-gradient(135deg, rgba(233, 69, 96, 0.26) 0 2px, rgba(233, 69, 96, 0.05) 2px 8px),
+      rgba(8, 6, 14, 0.58);
+    box-shadow: inset 0 0 0 1px rgba(255, 107, 130, 0.5);
+    filter: saturate(0.82);
+    transition: filter var(--dur-fast), box-shadow var(--dur-fast), background var(--dur-fast);
+  }
+  .cut-zone:hover { filter: saturate(1) brightness(1.12); z-index: 2; }
+  .cut-zone:focus-visible { outline: 2px solid #fff; outline-offset: -2px; z-index: 3; }
+  .cut-zone.active {
+    filter: none;
+    z-index: 2;
+    background:
+      repeating-linear-gradient(135deg, rgba(233, 69, 96, 0.34) 0 2px, rgba(233, 69, 96, 0.08) 2px 8px),
+      rgba(10, 6, 14, 0.5);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(255, 107, 130, 0.95),
+      inset 0 0 22px rgba(233, 69, 96, 0.26),
+      0 0 0 1px rgba(255, 107, 130, 0.35);
+  }
+  .cz-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px 0 3px;
+    border-radius: 999px;
+    background: rgba(11, 9, 16, 0.9);
+    border: 1px solid rgba(255, 107, 130, 0.52);
+    color: #ffe0e5;
+    white-space: nowrap;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    max-width: 100%;
+  }
+  .cut-zone:not(.active) .cz-label {
+    background: rgba(10, 8, 14, 0.76);
+    border-color: rgba(255, 107, 130, 0.3);
+    color: #e9b7c0;
+  }
+  .cz-num {
+    display: inline-grid;
+    place-items: center;
+    width: 14px; height: 14px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--crimson-hi);
+    color: #1c0a10;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .cut-zone:not(.active) .cz-num { background: rgba(255, 107, 130, 0.24); color: #ffb3c0; }
+  .cz-text {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cut-zone.compact .cz-text { display: none; }
+  .cut-zone.compact .cz-label { padding: 0 3px; }
+  .cut-zone.tiny .cz-label { display: none; }
+
+  .strip-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 11.5px;
+    color: var(--text-2);
+    pointer-events: none;
+    background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 2px, transparent 2px 10px);
+  }
+  .strip-empty b { color: #ffd0d8; font-weight: 600; }
+
+  /* 多段切块列表 + 添加按钮（位于时间轴标题栏右侧） */
+  .cut-bar {
+    display: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+  }
+  .dialog[data-mode="remove"] .cut-bar { display: flex; }
+  .cut-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 2px 1px;
+    scrollbar-width: none;
+  }
+  .cut-chips::-webkit-scrollbar { display: none; }
+  .cut-chips.scrollable {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  }
+  .cut-chip {
+    display: inline-flex;
+    align-items: stretch;
+    flex: 0 0 auto;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--line-2);
+    background: rgba(255, 255, 255, 0.025);
+    overflow: hidden;
+    transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .cut-chip:hover { border-color: rgba(255, 107, 130, 0.42); background: rgba(233, 69, 96, 0.06); }
+  .cut-chip.active {
+    border-color: rgba(255, 107, 130, 0.68);
+    background: rgba(233, 69, 96, 0.14);
+    box-shadow: 0 0 0 2px rgba(233, 69, 96, 0.12);
+  }
+  .chip-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 2px 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .chip-main:hover { color: #fff; }
+  .cut-chip.active .chip-main { color: #fff; }
+  .chip-main:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: -2px; }
+  .chip-idx {
+    display: inline-grid;
+    place-items: center;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: rgba(255, 107, 130, 0.16);
+    color: #ffb3c0;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .cut-chip.active .chip-idx { background: var(--crimson-hi); color: #1c0a10; }
+  .chip-del {
+    display: grid;
+    place-items: center;
+    width: 25px;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--line-1);
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .chip-del:hover { background: rgba(233, 69, 96, 0.24); color: #fff; }
+  .chip-del:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: -2px; }
+  .chip-del svg { width: 9px; height: 9px; }
+
+  .add-cut-btn {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px dashed rgba(255, 107, 130, 0.52);
+    background: rgba(233, 69, 96, 0.07);
+    color: #ffb3c0;
+    font-family: var(--font-zh);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+  }
+  .add-cut-btn svg { width: 9px; height: 9px; }
+  .add-cut-btn:hover:not(:disabled) {
+    background: rgba(233, 69, 96, 0.16);
+    border-color: rgba(255, 107, 130, 0.85);
+    color: #fff;
+  }
+  .add-cut-btn:active:not(:disabled) { transform: translateY(1px); }
+  .add-cut-btn:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+  .add-cut-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+  /* A / B boundary flags pinned to the strip */
+  .flag {
+    position: absolute;
+    top: 4px;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 6px 0 3px;
+    border-radius: 5px;
+    background: rgba(7, 10, 18, 0.9);
+    border: 1px solid rgba(var(--mode-accent-rgb), 0.55);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 4;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    transition: opacity 180ms ease;
+  }
+  .flag span {
+    display: inline-grid;
+    place-items: center;
+    width: 14px; height: 14px;
+    border-radius: 3px;
+    background: rgba(var(--mode-accent-rgb), 0.22);
+    color: var(--mode-accent);
+    font-size: 9px;
+    font-weight: 700;
+  }
+  .flag b { font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+  .flag.edge-l { transform: none; }
+  .flag.edge-r { transform: translateX(-100%); }
+  .flag.collapsed { opacity: 0; }
+
+  .preview-head {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.78);
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+    z-index: 3;
+  }
+  .preview-head::before {
+    content: "";
+    position: absolute;
+    top: 0; left: -3px;
+    border-left: 3.5px solid transparent;
+    border-right: 3.5px solid transparent;
+    border-top: 5px solid rgba(255, 255, 255, 0.85);
+  }
+
+  /* Ruler */
+  .ruler {
+    position: relative;
+    height: 22px;
+    margin-top: 7px;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--text-3);
+    user-select: none;
+  }
+  .tick { position: absolute; bottom: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .tick .tick-label { white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+  .tick .tick-mark { width: 1px; height: 5px; background: rgba(255, 255, 255, 0.22); }
+  .tick.edge-l { transform: none; align-items: flex-start; }
+  .tick.edge-r { transform: translateX(-100%); align-items: flex-end; }
+
+  /* Dual handle slider */
+  .slider {
+    position: relative;
+    height: 42px;
+    touch-action: none;
+    user-select: none;
+    z-index: 5;
+  }
+  .slider-track {
+    position: absolute;
+    left: 0; right: 0;
+    top: 50%;
+    height: 10px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: #131b2e;
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.035);
+    overflow: hidden;
+  }
+  .track-segs {
+    position: absolute;
+    inset: 0;
+  }
+  .trk-seg {
+    position: absolute;
+    top: 0; bottom: 0;
+    transition: background-color 180ms ease, opacity 180ms ease, box-shadow 180ms ease;
+  }
+  .trk-seg.kept {
+    background: linear-gradient(180deg, #8b76e8, #6d55d4);
+    box-shadow: 0 0 10px rgba(139, 92, 246, 0.35);
+  }
+  .trk-seg.cut {
+    background:
+      repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 6px),
+      linear-gradient(90deg, #c62f4a, #f25770);
+    box-shadow: inset 0 0 0 1px rgba(255, 170, 184, 0.25);
+  }
+  .trk-seg.cut.active {
+    background:
+      repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0 1px, transparent 1px 6px),
+      linear-gradient(90deg, #ff5a78, #ff8a9b);
+    box-shadow: 0 0 14px rgba(233, 69, 96, 0.65), inset 0 0 0 1px rgba(255, 220, 226, 0.4);
+    z-index: 1;
+  }
+
+  .handle {
+    position: absolute;
+    top: 50%;
+    width: 22px;
+    height: 22px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #0d1424;
+    border: 2px solid var(--mode-accent);
+    box-shadow:
+      0 0 0 4px rgba(var(--mode-accent-rgb), 0.16),
+      0 3px 10px rgba(0, 0, 0, 0.55);
+    cursor: grab;
+    z-index: 6;
+    display: grid;
+    place-items: center;
+    transition: box-shadow var(--dur-fast), transform var(--dur-fast), border-color 220ms ease;
+  }
+  .handle.hide { display: none; }
+  .handle::before {
+    content: "";
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
+  }
+  .handle-grip {
+    width: 6px;
+    height: 8px;
+    background: linear-gradient(90deg, var(--mode-accent) 0 2px, transparent 2px 4px, var(--mode-accent) 4px 6px);
+    border-radius: 1px;
+    opacity: 0.9;
+  }
+  .handle:hover { transform: translate(-50%, -50%) scale(1.08); }
+  .handle.dragging { cursor: grabbing; transform: translate(-50%, -50%) scale(1.12); box-shadow: 0 0 0 6px rgba(var(--mode-accent-rgb), 0.22), 0 6px 16px rgba(0, 0, 0, 0.6); }
+  .handle:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+  .handle-tip {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 9px);
+    transform: translateX(-50%) translateY(4px);
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: #0a0f1c;
+    border: 1px solid var(--line-3);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity var(--dur-fast), transform var(--dur-fast);
+    z-index: 8;
+  }
+  .handle:hover .handle-tip,
+  .handle:focus-visible .handle-tip,
+  .handle.dragging .handle-tip { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+  .handle.edge-l .handle-tip { left: 8px; transform: translateX(0) translateY(4px); }
+  .handle.edge-l:hover .handle-tip,
+  .handle.edge-l:focus-visible .handle-tip,
+  .handle.edge-l.dragging .handle-tip { transform: translateX(0) translateY(0); }
+  .handle.edge-r .handle-tip { left: auto; right: 8px; transform: translateX(0) translateY(4px); }
+  .handle.edge-r:hover .handle-tip,
+  .handle.edge-r:focus-visible .handle-tip,
+  .handle.edge-r.dragging .handle-tip { transform: translateX(0) translateY(0); }
+
+  /* Result ribbon — 成片结构 */
+  .ribbon-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+    min-width: 0;
+  }
+  .rib-title {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--text-3);
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+  .ribbon {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    display: flex;
+    align-items: stretch;
+    border-radius: 8px;
+  }
+  .rib-seg {
+    min-width: 0;
+    flex-basis: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(167, 139, 250, 0.42);
+    background: linear-gradient(180deg, rgba(139, 92, 246, 0.3), rgba(139, 92, 246, 0.12));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    color: var(--violet-soft);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: flex-grow 160ms ease-out;
+  }
+  .rib-seg .seg-name {
+    font-family: var(--font-zh);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #fff;
+    letter-spacing: 0.02em;
+  }
+  .rib-seg .seg-range { color: rgba(237, 233, 254, 0.82); font-variant-numeric: tabular-nums; }
+  .rib-seg .seg-dur { display: none; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+  .rib-seg.compact { padding: 0 6px; gap: 4px; }
+  .rib-seg.compact .seg-range { display: none; }
+  .rib-seg.compact .seg-dur { display: inline; }
+  .rib-seg.tiny { padding: 0 4px; gap: 0; }
+  .rib-seg.tiny .seg-name { display: none; }
+  .rib-seg.micro .seg-dur { display: none; }
+
+  .rib-seam {
+    flex: 0 0 28px;
+    position: relative;
+    display: grid;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    border-radius: 6px;
+  }
+  .rib-seam::before {
+    content: "";
+    position: absolute;
+    top: 1px; bottom: 1px;
+    left: 50%;
+    width: 1px;
+    background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.5) 0 3px, transparent 3px 6px);
+  }
+  .rib-seam:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+  .seam-ico {
+    position: relative;
+    z-index: 1;
+    width: 20px; height: 20px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #121029;
+    border: 1px solid rgba(255, 107, 130, 0.72);
+    color: var(--crimson-hi);
+    box-shadow: 0 0 0 3px rgba(11, 15, 27, 1), 0 0 12px rgba(233, 69, 96, 0.35);
+    transition: transform var(--dur-fast), box-shadow var(--dur-fast), border-color var(--dur-fast);
+  }
+  .rib-seam:hover .seam-ico {
+    transform: scale(1.12);
+    border-color: var(--crimson-hi);
+    box-shadow: 0 0 0 3px rgba(11, 15, 27, 1), 0 0 16px rgba(233, 69, 96, 0.65);
+  }
+  .rib-seam:active .seam-ico { transform: scale(0.98); }
+  .seam-ico svg { width: 10px; height: 10px; }
+
+  /* 切段较多时结构带进入高密度模式：收窄接缝并只保留时长 */
+  .ribbon.dense .rib-seam { flex-basis: 18px; }
+  .ribbon.dense .seam-ico { width: 14px; height: 14px; box-shadow: 0 0 0 2px rgba(11, 15, 27, 1), 0 0 8px rgba(233, 69, 96, 0.3); }
+  .ribbon.dense .seam-ico svg { width: 7px; height: 7px; }
+  .ribbon.dense .rib-seg { padding: 0 3px; font-size: 9.5px; gap: 0; }
+  .ribbon.dense .rib-seg .seg-name,
+  .ribbon.dense .rib-seg .seg-range { display: none; }
+  .ribbon.dense .rib-seg .seg-dur { display: inline; }
+
+  .rib-caption {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-3);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .rib-caption b { color: var(--text-2); font-weight: 600; }
+
+  /* Inputs + result summary */
+  .fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(188px, 0.92fr);
+    gap: 14px;
+    align-items: end;
+    margin-top: 14px;
+  }
+  .field { min-width: 0; }
+  .field > label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    color: var(--text-2);
+    letter-spacing: 0.01em;
+  }
+  .input-wrap {
+    display: flex;
+    align-items: stretch;
+    height: 44px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-2);
+    background: rgba(6, 10, 18, 0.62);
+    transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .input-wrap:focus-within { border-color: var(--mode-accent); box-shadow: 0 0 0 3px rgba(var(--mode-accent-rgb), 0.16); }
+  .input-wrap.invalid { border-color: var(--crimson-hi); box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.16); }
+  .input-wrap.is-disabled { opacity: 0.45; }
+  .time-input:disabled { cursor: not-allowed; }
+
+  .time-input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    padding: 0 4px 0 12px;
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+  .time-input::selection { background: rgba(139, 92, 246, 0.4); }
+
+  .steppers {
+    display: flex;
+    flex-direction: column;
+    width: 32px;
+    flex-shrink: 0;
+    border-left: 1px solid var(--line-1);
+  }
+  .step-btn {
+    flex: 1;
+    border: 0;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .step-btn + .step-btn { border-top: 1px solid var(--line-1); }
+  .step-btn:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+  .step-btn:active { background: rgba(255, 255, 255, 0.11); }
+  .step-btn:focus-visible { outline: 2px solid var(--mode-accent); outline-offset: -2px; }
+  .step-btn svg { width: 11px; height: 11px; }
+
+  .summary {
+    min-width: 0;
+    padding-left: 14px;
+    border-left: 1px solid var(--line-1);
+  }
+  .summary-label { font-size: 11.5px; color: var(--text-2); margin-bottom: 2px; }
+  .summary-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  #resultDuration {
+    font-family: var(--font-display);
+    font-size: 29px;
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: 0.01em;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  .summary-em {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 5px;
+    border-radius: 4px;
+    color: var(--crimson-soft);
+    background: rgba(233, 69, 96, 0.12);
+    border: 1px solid rgba(233, 69, 96, 0.26);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .summary-em.zero { color: var(--text-3); background: rgba(255, 255, 255, 0.04); border-color: var(--line-2); }
+  .summary-sub {
+    margin-top: 3px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .field-error {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 9px 0 0;
+    font-size: 12px;
+    color: #ffb3c0;
+  }
+  .field-error[hidden] { display: none; }
+  .field-error svg { width: 13px; height: 13px; flex-shrink: 0; }
+
+  /* Task banner (processing + success states) */
+  .task-banner {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-top: 12px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(167, 139, 250, 0.34);
+    background: rgba(139, 92, 246, 0.1);
+    color: var(--violet-soft);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .task-banner[hidden] { display: none; }
+  .task-banner.success {
+    border-color: rgba(52, 211, 153, 0.32);
+    background: rgba(52, 211, 153, 0.08);
+    color: var(--green-soft);
+  }
+  .task-banner .tb-icon { width: 15px; height: 15px; flex-shrink: 0; display: grid; place-items: center; }
+  .task-banner .tb-icon svg { width: 15px; height: 15px; }
+  .task-banner .tb-spin {
+    width: 13px; height: 13px;
+    border: 2px solid rgba(167, 139, 250, 0.3);
+    border-top-color: var(--violet-hi);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  .task-banner .tb-text { flex: 1; min-width: 0; }
+  .task-banner .tb-text b { color: #fff; font-family: var(--font-mono); font-weight: 700; }
+  .tb-close {
+    border: 0; background: transparent; color: inherit; opacity: 0.65;
+    cursor: pointer; padding: 4px; display: grid; place-items: center; border-radius: 5px;
+  }
+  .tb-close:hover { opacity: 1; background: rgba(255, 255, 255, 0.08); }
+  .tb-close svg { width: 12px; height: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ============================================================
+     Footer: output options + actions
+     ============================================================ */
+  .dlg-foot {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 13px 24px 15px;
+    border-top: 1px solid var(--line-1);
+    background: rgba(6, 9, 17, 0.55);
+  }
+
+  .opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .opt {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 11px;
+    border-radius: 9px;
+    border: 1px solid var(--line-1);
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--text-2);
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+  }
+  .opt:hover { border-color: var(--line-2); color: #fff; background: rgba(255, 255, 255, 0.035); }
+  .opt input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .opt .box {
+    width: 15px; height: 15px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    display: grid;
+    place-items: center;
+    transition: background var(--dur-fast), border-color var(--dur-fast);
+  }
+  .opt .box svg { width: 10px; height: 10px; opacity: 0; transform: scale(0.6); transition: opacity var(--dur-fast), transform var(--dur-fast); color: #fff; }
+  .opt input:checked + .box { background: var(--violet); border-color: var(--violet-hi); }
+  .opt input:checked + .box svg { opacity: 1; transform: scale(1); }
+  .opt input:focus-visible + .box { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+  .opt:has(input:checked) { border-color: rgba(167, 139, 250, 0.36); color: #fff; background: rgba(139, 92, 246, 0.1); }
+  .opt em { font-style: normal; font-family: var(--font-mono); font-size: 10px; color: var(--text-3); }
+
+  .actions { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+  .btn-ghost {
+    height: 44px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: 1px solid var(--line-2);
+    background: transparent;
+    color: var(--text-2);
+    font-family: var(--font-zh);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+  }
+  .btn-ghost:hover { background: rgba(255, 255, 255, 0.055); color: #fff; border-color: var(--line-3); }
+  .btn-ghost:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: 2px; }
+
+  .btn-primary {
+    height: 44px;
+    padding: 0 8px 0 17px;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: var(--grad-action);
+    color: #fff;
+    font-family: var(--font-zh);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    box-shadow: 0 8px 22px rgba(233, 69, 96, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    transition: transform var(--dur-fast), box-shadow var(--dur-fast), filter var(--dur-fast), opacity var(--dur-fast);
+  }
+  .btn-primary:hover { transform: translateY(-1px); filter: brightness(1.09); box-shadow: 0 12px 28px rgba(233, 69, 96, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .btn-primary:disabled { opacity: 0.45; filter: saturate(0.55); cursor: not-allowed; transform: none; box-shadow: none; }
+  .btn-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: rgba(6, 9, 18, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  .btn-spinner {
+    display: none;
+    width: 26px; height: 26px;
+    place-items: center;
+  }
+  .btn-spinner::before {
+    content: "";
+    width: 13px; height: 13px;
+    border: 2px solid rgba(255, 255, 255, 0.32);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.75s linear infinite;
+  }
+  .btn-primary.loading .btn-chip { display: none; }
+  .btn-primary.loading .btn-spinner { display: grid; }
+
+  /* Processing dims interactive areas */
+  .is-processing .mode-bar,
+  .is-processing .monitor,
+  .is-processing .timeline .tl-inner,
+  .is-processing .timeline .ribbon-row,
+  .is-processing .timeline .fields,
+  .is-processing .opts {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .is-processing .mode-bar,
+  .is-processing .monitor,
+  .is-processing .timeline,
+  .is-processing .opts { transition: opacity 200ms ease; }
+
+  /* ============================================================
+     Motion: one orchestrated entrance sequence
+     ============================================================ */
+  @media (prefers-reduced-motion: no-preference) {
+    .page-head { animation: fadeDown 520ms var(--ease-out) 40ms both; }
+    .dialog { animation: dialogIn 620ms var(--ease-out) both; }
+    .mode-bar { animation: riseIn 520ms var(--ease-out) 120ms both; }
+    .monitor { animation: riseIn 560ms var(--ease-out) 190ms both; }
+    .timeline { animation: riseIn 560ms var(--ease-out) 260ms both; }
+    .dlg-foot { animation: riseIn 520ms var(--ease-out) 330ms both; }
+  }
+  @keyframes dialogIn {
+    from { opacity: 0; transform: translateY(22px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes riseIn {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes fadeDown {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0ms !important; transition-duration: 0.001ms !important; }
+  }
+
+  /* ============================================================
+     Responsive — 单栏紧凑布局，桌面 / 平板 / 手机三档
+     ============================================================ */
+  @media (max-height: 800px) {
+    .page-head { display: none; }
+    .wrap { padding: 12px; gap: 0; }
+    .dialog { max-height: calc(100vh - 24px); }
+  }
+
+  @media (max-width: 860px) {
+    .mode-hint { display: none; }
+    .rib-caption { display: none; }
+  }
+
+  @media (max-width: 720px) {
+    .page-head { display: none; }
+    .wrap { padding: 10px; gap: 0; }
+    .dialog { max-width: 100%; max-height: calc(100vh - 20px); border-radius: 16px; }
+    .dlg-head { padding: 15px 16px 12px; gap: 11px; }
+    .head-badge { width: 38px; height: 38px; border-radius: 10px; }
+    .dlg-title { font-size: 18px; }
+    .head-tag { display: none; }
+    .head-meta .file-name { max-width: 22ch; }
+    .res-meta { display: none; }
+    .dlg-body { padding: 0 14px 12px; }
+    .mode-bar { margin-bottom: 10px; }
+    .mode-tabs { width: 100%; }
+    .mode-tab { flex: 1; min-height: 44px; padding: 4px 8px; justify-content: center; }
+    .mode-tab .glyph { width: 28px; }
+    .mode-tab .tab-copy small { display: none; }
+    .stage { height: 170px; }
+    .transport { padding: 8px 10px; gap: 8px 10px; }
+    .tc-current { font-size: 17px; }
+    .preview-label { display: none; }
+    .preview-actions { margin-left: 0; width: 100%; overflow-x: auto; padding-bottom: 2px; }
+    .mini-btn { flex: 1; justify-content: center; min-height: 40px; }
+    .timeline { padding: 11px 10px 10px; }
+    .sec-sub { display: none; }
+    .sec-head { flex-wrap: wrap; gap: 6px 10px; }
+    .sec-label { width: 100%; }
+    .cut-bar { flex: 1 1 100%; justify-content: flex-start; }
+    .cut-chip { height: 36px; }
+    .chip-main { padding: 0 4px 0 6px; font-size: 11.5px; gap: 5px; }
+    .chip-idx { width: 17px; height: 17px; }
+    .chip-del { width: 34px; }
+    .add-cut-btn { height: 36px; width: 40px; padding: 0; justify-content: center; flex: 0 0 40px; }
+    .add-cut-text { display: none; }
+    .tl-inner { padding: 0 11px; }
+    .strip-wrap { height: 50px; }
+    .ribbon-row { flex-wrap: wrap; gap: 6px 10px; }
+    .rib-title { width: 100%; }
+    .ribbon { flex: 1 1 100%; }
+    .fields { grid-template-columns: 1fr; gap: 11px; margin-top: 12px; }
+    .summary { padding-left: 0; padding-top: 9px; border-left: 0; border-top: 1px solid var(--line-1); }
+    .steppers { flex-direction: row; width: auto; border-left: 1px solid var(--line-1); }
+    .step-btn { width: 44px; height: 42px; }
+    .step-btn + .step-btn { border-top: 0; border-left: 1px solid var(--line-1); }
+    .input-wrap { height: 42px; }
+    .dlg-foot { padding: 10px 14px 12px; flex-direction: column; align-items: stretch; gap: 10px; }
+    .opts { justify-content: space-between; }
+    .opt { flex: 1; height: 42px; justify-content: center; }
+    .actions { width: 100%; }
+    .btn-ghost { flex: 0 0 auto; min-height: 44px; }
+    .btn-primary { flex: 1; justify-content: center; min-height: 46px; }
+    .flag { font-size: 9.5px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="page-head" aria-hidden="true">
+    <span class="ph-left"><i class="ph-mark"></i>MEDIASTACK · TRIM DESK</span>
+    <span class="ph-right">INTERACTIVE PROTOTYPE <b>·</b>&nbsp;中间裁剪</span>
+  </div>
+
+  <section class="dialog" id="dialog" data-mode="remove" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <!-- Header -->
+    <header class="dlg-head">
+      <div class="head-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="6" r="2.7"/>
+          <circle cx="6" cy="18" r="2.7"/>
+          <path d="M8.3 7.6L20 18.2M8.3 16.4L20 5.8"/>
+        </svg>
+      </div>
+      <div class="head-main">
+        <div class="head-title-row">
+          <h1 class="dlg-title" id="dlgTitle">视频裁剪</h1>
+          <span class="head-tag">TRIM DESK</span>
+        </div>
+        <p class="head-meta">
+          <span class="file-name" title="record_20261226_144951.mp4">record_20261226_144951.mp4</span>
+          <span class="sep">·</span>
+          <span>原片 <b>02:30</b></span>
+          <span class="sep res-meta">·</span>
+          <span class="res-meta">1920×1080 · 30fps</span>
+        </p>
+      </div>
+      <button class="icon-btn" type="button" aria-label="关闭裁剪弹窗" title="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <div class="dlg-body">
+      <!-- Mode switch: the core mental model -->
+      <div class="mode-bar">
+        <div class="mode-tabs" role="tablist" aria-label="裁剪模式">
+          <button class="mode-tab" type="button" role="tab" data-mode="keep" aria-selected="false">
+            <svg class="glyph" viewBox="0 0 44 20" aria-hidden="true">
+              <rect x="1.5" y="4" width="41" height="12" rx="3" fill="none" stroke="currentColor" stroke-opacity=".32"/>
+              <rect x="9" y="6.5" width="26" height="7" rx="2" fill="currentColor" fill-opacity=".85"/>
+            </svg>
+            <span class="tab-copy"><b>保留片段</b><small>只留所选范围</small></span>
+          </button>
+          <button class="mode-tab active" type="button" role="tab" data-mode="remove" aria-selected="true">
+            <svg class="glyph" viewBox="0 0 44 20" aria-hidden="true">
+              <rect x="1.5" y="4" width="41" height="12" rx="3" fill="none" stroke="currentColor" stroke-opacity=".32"/>
+              <rect x="4.5" y="6.5" width="11" height="7" rx="2" fill="currentColor" fill-opacity=".85"/>
+              <rect x="28.5" y="6.5" width="11" height="7" rx="2" fill="currentColor" fill-opacity=".85"/>
+              <path class="cut-x" d="M17.5 6.5l9 7M26.5 6.5l-9 7" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span class="tab-copy"><b>移除片段</b><small>可多段 · 自动拼接</small></span>
+          </button>
+        </div>
+        <p class="mode-hint" id="modeHint"></p>
+      </div>
+
+      <!-- Preview monitor + transport -->
+      <div class="monitor">
+        <div class="stage" id="stage">
+          <canvas id="stageCanvas" aria-label="视频预览画面（原型为模拟信号画面）"></canvas>
+          <div class="stage-top">
+            <span class="stage-chip"><i class="live-dot"></i>PREVIEW <em>· HLS</em></span>
+            <span class="stage-chip right" id="stageModeChip">成片 <b>01:52</b></span>
+          </div>
+          <div class="stage-id" id="stageId">CAM 01 · 1920×1080</div>
+          <div class="seam-flash" id="seamFlash" role="status" aria-live="polite"></div>
+        </div>
+        <div class="transport">
+          <div class="transport-progress" aria-hidden="true"><i id="transportBar"></i></div>
+          <button class="play-btn" id="playBtn" type="button" aria-label="播放或暂停预览">
+            <svg class="ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.53.85l11-6.8a1 1 0 0 0 0-1.7l-11-6.8A1 1 0 0 0 8 5.2z"/></svg>
+            <svg class="ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4.2" height="15" rx="1.2"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2"/></svg>
+          </button>
+          <div class="tc-block">
+            <span class="tc-current" id="tcCurrent">00:34.0</span>
+            <span class="tc-total">/ 02:30</span>
+            <span class="preview-label" id="previewLabel">预览就绪</span>
+          </div>
+          <div class="preview-actions" id="previewActions"></div>
+        </div>
+      </div>
+
+      <!-- Timeline -->
+      <div class="timeline">
+        <div class="sec-head">
+          <div class="sec-label">
+            <span class="idx">01</span>
+            <h2>剪辑时间轴</h2>
+            <span class="sec-sub" id="secSub"></span>
+          </div>
+          <div class="cut-bar" id="cutBar">
+            <div class="cut-chips" id="cutChips" role="group" aria-label="移除切段列表"></div>
+            <button class="add-cut-btn" type="button" id="addCutBtn" title="添加一个新的移除段（也可双击时间轴空白处添加）">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 1.8v8.4M1.8 6h8.4"/></svg>
+              <span class="add-cut-text">添加移除段</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tl-inner">
+          <div class="strip-wrap" id="stripWrap" title="单击切段选中 · 双击空白处添加移除段">
+            <canvas id="stripCanvas" aria-hidden="true"></canvas>
+            <div class="strip-overlay" id="stripOverlay"></div>
+            <div class="flag flag-a" id="flagA"><span>A</span><b>01:06</b></div>
+            <div class="flag flag-b" id="flagB"><span>B</span><b>01:38</b></div>
+            <div class="preview-head" id="previewHead"></div>
+          </div>
+
+          <div class="ruler" id="ruler" aria-hidden="true"></div>
+
+          <div class="slider" id="slider">
+            <div class="slider-track" aria-hidden="true">
+              <div class="track-segs" id="trackSegs"></div>
+            </div>
+            <div class="handle" id="handleA" role="slider" tabindex="0"
+                 aria-label="切点 A（第一边界）" aria-valuemin="0" aria-valuemax="150" aria-valuenow="66">
+              <span class="handle-grip"></span>
+              <span class="handle-tip" id="tipA">A · 00:01:06</span>
+            </div>
+            <div class="handle" id="handleB" role="slider" tabindex="0"
+                 aria-label="切点 B（第二边界）" aria-valuemin="0" aria-valuemax="150" aria-valuenow="98">
+              <span class="handle-grip"></span>
+              <span class="handle-tip" id="tipB">B · 00:01:38</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Result ribbon: what the final stitched video looks like -->
+        <div class="ribbon-row">
+          <span class="rib-title">成片结构</span>
+          <div class="ribbon" id="ribbon" aria-live="polite"></div>
+          <span class="rib-caption" id="ribbonCaption"></span>
+        </div>
+
+        <!-- Time inputs + summary -->
+        <div class="fields">
+          <div class="field">
+            <label for="inputA" id="labelA">移除开始</label>
+            <div class="input-wrap" id="wrapA">
+              <input class="time-input" id="inputA" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="inputAHint" />
+              <div class="steppers">
+                <button class="step-btn" type="button" data-nudge="start:+1" title="+1 秒（Shift +10 秒）" aria-label="开始时间加 1 秒">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4-4 4 4"/></svg>
+                </button>
+                <button class="step-btn" type="button" data-nudge="start:-1" title="-1 秒（Shift -10 秒）" aria-label="开始时间减 1 秒">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4l4 4 4-4"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label for="inputB" id="labelB">移除结束</label>
+            <div class="input-wrap" id="wrapB">
+              <input class="time-input" id="inputB" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" />
+              <div class="steppers">
+                <button class="step-btn" type="button" data-nudge="end:+1" title="+1 秒（Shift +10 秒）" aria-label="结束时间加 1 秒">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l4-4 4 4"/></svg>
+                </button>
+                <button class="step-btn" type="button" data-nudge="end:-1" title="-1 秒（Shift -10 秒）" aria-label="结束时间减 1 秒">
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4l4 4 4-4"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="summary">
+            <div class="summary-label">成片时长</div>
+            <div class="summary-main">
+              <span id="resultDuration">01:52</span>
+              <span class="summary-em" id="resultPercent">-25.3%</span>
+            </div>
+            <div class="summary-sub" id="resultSub">原片 02:30 · 跳过 00:38</div>
+          </div>
+        </div>
+
+        <p class="field-error" id="fieldError" role="alert" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.4M8 11v.4" stroke-linecap="round"/></svg>
+          <span id="fieldErrorText"></span>
+        </p>
+      </div>
+
+      <!-- Task feedback: processing / success -->
+      <div class="task-banner" id="taskBanner" role="status" aria-live="polite" hidden>
+        <span class="tb-icon" id="taskIcon"></span>
+        <span class="tb-text" id="taskText"></span>
+        <button class="tb-close" type="button" id="taskClose" aria-label="关闭提示">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2L2 10"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Footer: export options + primary action -->
+    <footer class="dlg-foot">
+      <div class="opts">
+        <label class="opt">
+          <input type="checkbox" id="optAudio" />
+          <span class="box"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.4l2.4 2.4 5.2-5.6"/></svg></span>
+          提取音频 <em>192kbps MP3</em>
+        </label>
+        <label class="opt">
+          <input type="checkbox" id="optOriginal" />
+          <span class="box"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.4l2.4 2.4 5.2-5.6"/></svg></span>
+          保留原文件
+        </label>
+      </div>
+      <div class="actions">
+        <button class="btn-ghost" type="button" id="btnCancel">取消</button>
+        <button class="btn-primary" type="button" id="btnPrimary">
+          <span id="btnVerb">移除中段</span>
+          <span class="btn-chip" id="btnChip">成片 01:52</span>
+          <span class="btn-spinner" aria-hidden="true"></span>
+        </button>
+      </div>
+    </footer>
+  </section>
+</div>
+
+<script>
+(() => {
+  'use strict'
+
+  // ============================================================
+  // Constants & state — 多段移除模型
+  // ============================================================
+  const TOTAL = 150 // 02:30 原片时长（秒）
+  const MIN_LEN = 1 // 任意移除段 / 成片最少保留 1 秒
+  const MIN_GAP = 1 // 相邻移除段之间至少保留 1 秒内容（防止零长度保留段）
+  const DEFAULT_NEW_CUT = 12 // 新增移除段的默认长度
+  const INITIAL_CUTS = [
+    { id: 1, start: 18, end: 42 },
+    { id: 2, start: 66, end: 98 },
+    { id: 3, start: 118, end: 132 }
+  ]
+
+  const state = {
+    mode: 'remove', // keep | remove
+    keepRange: { start: 34, end: 72 }, // 保留模式的独立选段
+    cuts: INITIAL_CUTS.map((c) => ({ ...c })), // 移除模式的多个切段（按 start 排序）
+    nextCutId: 4,
+    activeCutId: 2, // 当前正在编辑的切段
+    playhead: 66,
+    playing: false,
+    clip: null, // { from, to, act, seam?: { from, to }, cutNumber?, jumped? }
+    inputError: null, // { field: 'start'|'end', message }
+    processing: false,
+    dragging: null,
+    taskBanner: null
+  }
+
+  const $ = (sel) => document.querySelector(sel)
+  const clamp = (v, min, max) => Math.min(Math.max(v, min), max)
+  const pad2 = (n) => String(n).padStart(2, '0')
+
+  const fmtInput = (sec) => {
+    const t = Math.round(sec)
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60
+    return `${pad2(h)}:${pad2(m)}:${pad2(s)}`
+  }
+  const fmtShort = (sec) => {
+    const t = Math.round(sec)
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60
+    return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`
+  }
+  const fmtInputShort = (sec) => {
+    const t = Math.round(sec)
+    return `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`
+  }
+  const fmtTenth = (sec) => {
+    const t = Math.max(0, Math.min(sec, TOTAL))
+    const m = Math.floor(t / 60), s = Math.floor(t % 60)
+    const tenth = Math.floor((t - Math.floor(t)) * 10)
+    return `${pad2(m)}:${pad2(s)}.${tenth}`
+  }
+
+  const els = {
+    dialog: $('#dialog'),
+    body: document.querySelector('.dlg-body'),
+    stage: $('#stage'),
+    stageCanvas: $('#stageCanvas'),
+    stageModeChip: $('#stageModeChip'),
+    seamFlash: $('#seamFlash'),
+    stripWrap: $('#stripWrap'),
+    stripCanvas: $('#stripCanvas'),
+    stripOverlay: $('#stripOverlay'),
+    ruler: $('#ruler'),
+    slider: $('#slider'),
+    trackSegs: $('#trackSegs'),
+    handleA: $('#handleA'),
+    handleB: $('#handleB'),
+    tipA: $('#tipA'),
+    tipB: $('#tipB'),
+    flagA: $('#flagA'),
+    flagB: $('#flagB'),
+    previewHead: $('#previewHead'),
+    secSub: $('#secSub'),
+    cutChips: $('#cutChips'),
+    addCutBtn: $('#addCutBtn'),
+    ribbon: $('#ribbon'),
+    ribbonCaption: $('#ribbonCaption'),
+    labelA: $('#labelA'),
+    labelB: $('#labelB'),
+    inputA: $('#inputA'),
+    inputB: $('#inputB'),
+    wrapA: $('#wrapA'),
+    wrapB: $('#wrapB'),
+    resultDuration: $('#resultDuration'),
+    resultPercent: $('#resultPercent'),
+    resultSub: $('#resultSub'),
+    fieldError: $('#fieldError'),
+    fieldErrorText: $('#fieldErrorText'),
+    modeHint: $('#modeHint'),
+    stageId: $('#stageId'),
+    playBtn: $('#playBtn'),
+    tcCurrent: $('#tcCurrent'),
+    transportBar: $('#transportBar'),
+    previewLabel: $('#previewLabel'),
+    previewActions: $('#previewActions'),
+    btnVerb: $('#btnVerb'),
+    btnChip: $('#btnChip'),
+    btnPrimary: $('#btnPrimary'),
+    taskBanner: $('#taskBanner'),
+    taskIcon: $('#taskIcon'),
+    taskText: $('#taskText'),
+    taskClose: $('#taskClose')
+  }
+
+  // ============================================================
+  // Multi-cut data helpers
+  // ============================================================
+  const activeCut = () => state.cuts.find((c) => c.id === state.activeCutId) || null
+  const activeCutIndex = () => state.cuts.findIndex((c) => c.id === state.activeCutId)
+  const sortCuts = () => state.cuts.sort((a, b) => a.start - b.start || a.end - b.end)
+  const sumCuts = () => state.cuts.reduce((sum, c) => sum + (c.end - c.start), 0)
+
+  // 成片由所有未被移除的区间按顺序拼接而成
+  function getKeptSegments() {
+    const segs = []
+    let cursor = 0
+    for (const cut of state.cuts) {
+      if (cut.start > cursor) segs.push({ start: cursor, end: cut.start })
+      cursor = Math.max(cursor, cut.end)
+    }
+    if (cursor < TOTAL) segs.push({ start: cursor, end: TOTAL })
+    return segs
+  }
+
+  // 可插入新切段的空闲区间：lo..hi 为新切段 [start,end] 允许的边界（含端点）
+  function freeGaps() {
+    const gaps = []
+    for (let i = 0; i <= state.cuts.length; i++) {
+      const prev = state.cuts[i - 1]
+      const next = state.cuts[i]
+      const lo = prev ? prev.end + MIN_GAP : 0
+      const hi = next ? next.start - MIN_GAP : TOTAL
+      const cap = hi - lo
+      if (cap >= MIN_LEN) gaps.push({ lo, hi, cap, center: (lo + hi) / 2 })
+    }
+    return gaps
+  }
+
+  function derive() {
+    if (state.mode === 'keep') {
+      const { start, end } = state.keepRange
+      const kept = end - start
+      const removed = TOTAL - kept
+      return {
+        mode: 'keep',
+        kept,
+        removed,
+        segments: [{ start, end }],
+        seams: 0,
+        pA: (start / TOTAL) * 100,
+        pB: (end / TOTAL) * 100,
+        active: null,
+        activeIndex: -1
+      }
+    }
+    const removed = sumCuts()
+    const kept = Math.max(0, TOTAL - removed)
+    const segments = getKeptSegments()
+    const seams = Math.max(0, segments.length - 1)
+    const ac = activeCut()
+    const idx = activeCutIndex()
+    return {
+      mode: 'remove',
+      kept,
+      removed,
+      segments,
+      seams,
+      pA: ac ? (ac.start / TOTAL) * 100 : 0,
+      pB: ac ? (ac.end / TOTAL) * 100 : 0,
+      active: ac,
+      activeIndex: idx
+    }
+  }
+
+  // ============================================================
+  // Constraint clamping
+  // ============================================================
+  function clampKeepBoundary(which, value) {
+    const { start, end } = state.keepRange
+    const v = Math.round(value)
+    if (which === 'start') return clamp(v, 0, end - MIN_LEN)
+    return clamp(v, start + MIN_LEN, TOTAL)
+  }
+
+  function clampCutBoundary(cut, which, value) {
+    const idx = state.cuts.findIndex((c) => c.id === cut.id)
+    const prev = state.cuts[idx - 1]
+    const next = state.cuts[idx + 1]
+    const others = sumCuts() - (cut.end - cut.start)
+    const maxLen = TOTAL - MIN_LEN - others // 保证成片至少保留 MIN_LEN
+    const v = Math.round(value)
+    if (which === 'start') {
+      const lo = Math.max(prev ? prev.end + MIN_GAP : 0, cut.end - maxLen)
+      const hi = cut.end - MIN_LEN
+      return clamp(v, lo, hi)
+    }
+    const lo = cut.start + MIN_LEN
+    const hi = Math.min(next ? next.start - MIN_GAP : TOTAL, cut.start + maxLen)
+    return clamp(v, lo, hi)
+  }
+
+  function clampBoundary(which, value) {
+    if (state.mode === 'keep') return clampKeepBoundary(which, value)
+    const ac = activeCut()
+    if (!ac) return 0
+    return clampCutBoundary(ac, which, value)
+  }
+
+  const activeBoundary = (which) => {
+    if (state.mode === 'keep') return state.keepRange[which]
+    const ac = activeCut()
+    return ac ? ac[which] : 0
+  }
+
+  function setActiveBoundary(which, value) {
+    if (state.mode === 'keep') state.keepRange[which] = value
+    else {
+      const ac = activeCut()
+      if (ac) ac[which] = value
+    }
+  }
+
+  function parseTime(raw) {
+    const str = String(raw).trim().replace(/：/g, ':')
+    if (!str) return NaN
+    if (/^\d+$/.test(str)) return Number(str)
+    const parts = str.split(':')
+    if (parts.length < 2 || parts.length > 3) return NaN
+    const nums = parts.map((p) => Number(p))
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) return NaN
+    if (parts.length === 3) {
+      const [h, m, s] = nums
+      if (m >= 60 || s >= 60) return NaN
+      return h * 3600 + m * 60 + s
+    }
+    const [m, s] = nums
+    if (s >= 60) return NaN
+    return m * 60 + s
+  }
+
+  // ============================================================
+  // Canvas scenes（程序化模拟信号画面；正式实现替换为 HLS <video>）
+  // ============================================================
+  const pseudo = (n) => {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
+    return x - Math.floor(x)
+  }
+  const sceneHue = (t) => 224 + 26 * Math.sin(t * 0.033) + 14 * Math.sin(t * 0.012 + 1.3)
+
+  function drawStage(now = 0) {
+    const canvas = els.stageCanvas
+    const rect = els.stage.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const w = Math.round(rect.width)
+    const h = Math.round(rect.height)
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+    }
+    const ctx = canvas.getContext('2d')
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    drawScene(ctx, w, h, state.playhead)
+  }
+
+  function drawScene(ctx, w, h, t) {
+    ctx.clearRect(0, 0, w, h)
+    const hue = sceneHue(t)
+    const warmMix = 0.5 + 0.5 * Math.sin(t * 0.045 + 0.8)
+
+    let g = ctx.createLinearGradient(0, 0, 0, h)
+    g.addColorStop(0, `hsl(${hue}, 48%, 11%)`)
+    g.addColorStop(0.55, `hsl(${hue - 10}, 52%, 19%)`)
+    g.addColorStop(1, `hsl(${hue + 20}, 46%, 8%)`)
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w, h)
+
+    ctx.save()
+    ctx.translate(w * 0.5, h * 0.5)
+    ctx.rotate(-0.32)
+    for (let i = 0; i < 4; i++) {
+      const offset = ((t * 14 + i * 260) % (w * 1.8)) - w * 1.1
+      const grad = ctx.createLinearGradient(offset, -h, offset + 230, h)
+      grad.addColorStop(0, 'rgba(255,255,255,0)')
+      grad.addColorStop(0.5, `hsla(${hue + 30 + i * 12}, 72%, 70%, ${0.045 + 0.03 * i})`)
+      grad.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(offset, -h, 260, h * 2)
+    }
+    ctx.restore()
+
+    const orbHue = warmMix > 0.5 ? 342 : 264
+    const ox = w * (0.32 + 0.34 * (0.5 + 0.5 * Math.sin(t * 0.04 - 0.4)))
+    const oy = h * (0.4 + 0.04 * Math.sin(t * 0.063))
+    const orb = ctx.createRadialGradient(ox, oy, 0, ox, oy, h * 0.74)
+    orb.addColorStop(0, `hsla(${orbHue}, 88%, 70%, 0.9)`)
+    orb.addColorStop(0.16, `hsla(${orbHue}, 86%, 62%, 0.5)`)
+    orb.addColorStop(0.45, `hsla(${hue + 40}, 80%, 55%, 0.15)`)
+    orb.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = orb
+    ctx.fillRect(0, 0, w, h)
+
+    const coreR = Math.min(w, h) * 0.085
+    const disc = ctx.createLinearGradient(ox, oy - coreR, ox, oy + coreR)
+    disc.addColorStop(0, `hsla(${orbHue + 12}, 96%, 86%, 0.95)`)
+    disc.addColorStop(1, `hsla(${orbHue - 8}, 88%, 62%, 0.9)`)
+    ctx.beginPath()
+    ctx.arc(ox, oy, coreR, 0, Math.PI * 2)
+    ctx.fillStyle = disc
+    ctx.fill()
+
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(0, h * 0.56, w, h * 0.44)
+    ctx.clip()
+    for (let layer = 0; layer < 3; layer++) {
+      const base = h * (0.6 + layer * 0.085)
+      ctx.beginPath()
+      ctx.moveTo(0, h)
+      for (let x = 0; x <= w; x += w / 48) {
+        const y = base
+          + Math.sin(x * 0.006 * (layer + 1) + t * 0.12 + layer * 1.7) * h * 0.035 * (1 + layer * 0.3)
+          + Math.sin(x * 0.013 + layer * 2.1 - t * 0.07) * h * 0.015
+        ctx.lineTo(x, y)
+      }
+      ctx.lineTo(w, h)
+      ctx.closePath()
+      ctx.fillStyle = `hsla(${hue - 8 - layer * 6}, 40%, ${10 - layer * 2}%, 0.92)`
+      ctx.fill()
+    }
+    ctx.restore()
+
+    const refl = ctx.createLinearGradient(0, h * 0.6, 0, h)
+    refl.addColorStop(0, `hsla(${orbHue}, 80%, 62%, 0.15)`)
+    refl.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = refl
+    ctx.fillRect(0, h * 0.6, w, h * 0.4)
+
+    for (let i = 0; i < 5; i++) {
+      const yy = h * (0.72 + i * 0.05)
+      ctx.beginPath()
+      for (let x = 0; x <= w; x += w / 40) {
+        const y2 = yy + Math.sin(x * 0.01 + t * 0.5 + i * 1.3) * 2.2
+        if (x === 0) ctx.moveTo(x, y2)
+        else ctx.lineTo(x, y2)
+      }
+      ctx.strokeStyle = `hsla(${orbHue}, 70%, 72%, ${0.1 + i * 0.025})`
+      ctx.lineWidth = 1
+      ctx.stroke()
+    }
+
+    for (let i = 0; i < 26; i++) {
+      const px = ((pseudo(i) * w + t * (4 + pseudo(i + 5) * 9)) % (w + 40)) - 20
+      const py = h * (0.18 + pseudo(i + 11) * 0.55) + Math.sin(t * 0.4 + i) * 6
+      ctx.fillStyle = `hsla(${orbHue + 20}, 90%, 82%, ${0.12 + pseudo(i + 21) * 0.3})`
+      ctx.beginPath()
+      ctx.arc(px, py, 0.8 + pseudo(i + 31) * 1.4, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    const sx = ((t * 0.06) % 1.3 - 0.15) * w
+    const sweep = ctx.createLinearGradient(sx - 90, 0, sx + 90, 0)
+    sweep.addColorStop(0, 'rgba(255,255,255,0)')
+    sweep.addColorStop(0.5, 'rgba(255,255,255,0.055)')
+    sweep.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = sweep
+    ctx.fillRect(sx - 90, 0, 180, h)
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.24)'
+    ctx.lineWidth = 1
+    const m = 14, L = 15
+    ctx.beginPath()
+    ctx.moveTo(m, m + L); ctx.lineTo(m, m); ctx.lineTo(m + L, m)
+    ctx.moveTo(w - m - L, m); ctx.lineTo(w - m, m); ctx.lineTo(w - m, m + L)
+    ctx.moveTo(m, h - m - L); ctx.lineTo(m, h - m); ctx.lineTo(m + L, h - m)
+    ctx.moveTo(w - m - L, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h - m - L)
+    ctx.stroke()
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+    ctx.beginPath()
+    ctx.moveTo(w / 2 - 10, h / 2); ctx.lineTo(w / 2 + 10, h / 2)
+    ctx.moveTo(w / 2, h / 2 - 10); ctx.lineTo(w / 2, h / 2 + 10)
+    ctx.stroke()
+
+    const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.7)
+    vg.addColorStop(0, 'rgba(0,0,0,0)')
+    vg.addColorStop(1, 'rgba(0,0,0,0.52)')
+    ctx.fillStyle = vg
+    ctx.fillRect(0, 0, w, h)
+  }
+
+  function drawTile(ctx, x, y, w, h, t) {
+    const hue = sceneHue(t)
+    const warmMix = 0.5 + 0.5 * Math.sin(t * 0.045 + 0.8)
+    const bg = ctx.createLinearGradient(0, y, 0, y + h)
+    bg.addColorStop(0, `hsl(${hue}, 45%, 14%)`)
+    bg.addColorStop(1, `hsl(${hue + 18}, 42%, 8%)`)
+    ctx.fillStyle = bg
+    ctx.fillRect(x, y, w, h)
+
+    const orbHue = warmMix > 0.5 ? 342 : 264
+    const ox = x + w * (0.3 + 0.4 * (0.5 + 0.5 * Math.sin(t * 0.04 - 0.4)))
+    const oy = y + h * 0.46
+    const rg = ctx.createRadialGradient(ox, oy, 0, ox, oy, w * 0.8)
+    rg.addColorStop(0, `hsla(${orbHue}, 88%, 68%, 0.85)`)
+    rg.addColorStop(0.4, `hsla(${orbHue}, 80%, 55%, 0.28)`)
+    rg.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = rg
+    ctx.fillRect(x, y, w, h)
+
+    ctx.beginPath()
+    ctx.moveTo(x, y + h)
+    for (let i = 0; i <= 10; i++) {
+      const px = x + (w * i) / 10
+      const py = y + h * (0.66 + Math.sin(i * 0.9 + t * 0.1) * 0.05)
+      ctx.lineTo(px, py)
+    }
+    ctx.lineTo(x + w, y + h)
+    ctx.closePath()
+    ctx.fillStyle = `hsla(${hue - 8}, 38%, 9%, 0.92)`
+    ctx.fill()
+
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'
+    ctx.fillRect(x + w - 2, y, 2, h)
+    ctx.fillStyle = 'rgba(255,255,255,0.09)'
+    ctx.fillRect(x, y, 1, h)
+  }
+
+  function drawStrip() {
+    const canvas = els.stripCanvas
+    const rect = els.stripWrap.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const w = Math.round(rect.width)
+    const h = Math.round(rect.height)
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+    }
+    const ctx = canvas.getContext('2d')
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, w, h)
+    const count = Math.max(12, Math.round(w / 62))
+    const tileW = w / count
+    for (let i = 0; i < count; i++) {
+      const t = ((i + 0.5) / count) * TOTAL
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(i * tileW, 0, tileW + 1, h)
+      ctx.clip()
+      drawTile(ctx, i * tileW, 0, tileW, h, t)
+      ctx.restore()
+    }
+  }
+
+  // ============================================================
+  // Ruler（沿用现有自适应步长规则）
+  // ============================================================
+  const RULER_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 300, 600, 900, 1800, 3600, 7200]
+  const RULER_MAX_INTERVALS = 7
+  function buildRuler() {
+    const step = RULER_STEPS.find((s) => TOTAL / s <= RULER_MAX_INTERVALS) ?? RULER_STEPS[RULER_STEPS.length - 1]
+    const ticks = []
+    const count = Math.floor(TOTAL / step)
+    for (let i = 0; i <= count; i++) {
+      const t = i * step
+      ticks.push({ t, p: Math.min((t / TOTAL) * 100, 100), label: fmtShort(t), edge: t <= 0 ? 'l' : t >= TOTAL ? 'r' : null })
+    }
+    const last = ticks[ticks.length - 1]
+    if (last && TOTAL - last.t >= Math.max(step * 0.55, 1)) {
+      ticks.push({ t: TOTAL, p: 100, label: fmtShort(TOTAL), edge: 'r' })
+    }
+    els.ruler.innerHTML = ticks.map((tk) => `
+      <span class="tick${tk.edge ? ' edge-' + tk.edge : ''}" style="left:${tk.p}%">
+        <span class="tick-label">${tk.label}</span>
+        <span class="tick-mark"></span>
+      </span>`).join('')
+  }
+
+  // ============================================================
+  // Render
+  // ============================================================
+  const scissorsSm = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.8"/><circle cx="6" cy="18" r="2.8"/><path d="M8.2 7.7L20 18M8.2 16.3L20 6"/></svg>`
+  const closeIcon = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>`
+
+  function setFieldEnabled(enabled) {
+    els.inputA.disabled = !enabled
+    els.inputB.disabled = !enabled
+    els.wrapA.classList.toggle('is-disabled', !enabled)
+    els.wrapB.classList.toggle('is-disabled', !enabled)
+    document.querySelectorAll('.step-btn').forEach((btn) => { btn.disabled = !enabled })
+  }
+
+  function renderCutBar() {
+    if (!state.cuts.length) {
+      els.cutChips.innerHTML = ''
+      els.cutChips.classList.remove('scrollable')
+    } else {
+      els.cutChips.innerHTML = state.cuts.map((cut, i) => {
+        const active = cut.id === state.activeCutId
+        return `<div class="cut-chip${active ? ' active' : ''}" data-cut-id="${cut.id}">
+          <button class="chip-main" type="button" aria-pressed="${active}" title="选中切段 ${i + 1}：${fmtInput(cut.start)} → ${fmtInput(cut.end)}（${fmtShort(cut.end - cut.start)}）">
+            <span class="chip-idx">${i + 1}</span><span class="chip-range">${fmtInputShort(cut.start)}–${fmtInputShort(cut.end)}</span>
+          </button>
+          <button class="chip-del" type="button" data-del-cut="${cut.id}" aria-label="删除切段 ${i + 1}" title="删除切段 ${i + 1}">${closeIcon}</button>
+        </div>`
+      }).join('')
+      const activeChip = els.cutChips.querySelector('.cut-chip.active')
+      if (activeChip) {
+        const wrapRect = els.cutChips.getBoundingClientRect()
+        const chipRect = activeChip.getBoundingClientRect()
+        if (chipRect.left < wrapRect.left) els.cutChips.scrollLeft -= (wrapRect.left - chipRect.left) + 8
+        else if (chipRect.right > wrapRect.right) els.cutChips.scrollLeft += (chipRect.right - wrapRect.right) + 8
+      }
+      els.cutChips.classList.toggle('scrollable', els.cutChips.scrollWidth > els.cutChips.clientWidth + 1)
+    }
+    const canAdd = freeGaps().length > 0
+    els.addCutBtn.disabled = !canAdd || state.processing
+    els.addCutBtn.title = canAdd
+      ? '添加一个新的移除段（也可双击时间轴空白处添加）'
+      : '没有足够空间再添加移除段'
+  }
+
+  function renderStripOverlay(d) {
+    let html = ''
+    if (d.mode === 'keep') {
+      html = `<div class="ov ov-dim-l" style="left:0;width:${d.pA}%"></div>
+        <div class="ov ov-dim-r" style="left:${d.pB}%;right:0"></div>
+        <div class="ov ov-keep" style="left:${d.pA}%;width:${Math.max(0, d.pB - d.pA)}%"></div>`
+    } else {
+      html += d.segments.map((seg) => {
+        const left = (seg.start / TOTAL) * 100
+        const width = ((seg.end - seg.start) / TOTAL) * 100
+        return `<div class="ov ov-kept" style="left:${left}%;width:${width}%"></div>`
+      }).join('')
+      html += state.cuts.map((cut, i) => {
+        const active = cut.id === state.activeCutId
+        const left = (cut.start / TOTAL) * 100
+        const width = ((cut.end - cut.start) / TOTAL) * 100
+        const dur = cut.end - cut.start
+        const labelText = active ? `跳过 ${fmtShort(dur)}` : fmtShort(dur)
+        return `<div class="cut-zone${active ? ' active' : ''}" data-cut-id="${cut.id}" tabindex="0" role="button"
+          aria-label="切段 ${i + 1}，${fmtInput(cut.start)} 到 ${fmtInput(cut.end)}，时长 ${fmtShort(dur)}${active ? '，当前选中' : '，点击选中'}"
+          aria-pressed="${active}"
+          title="切段 ${i + 1} · ${fmtInput(cut.start)} → ${fmtInput(cut.end)}（${fmtShort(dur)}）"
+          style="left:${left}%;width:${width}%">
+          <span class="cz-label"><span class="cz-num">${i + 1}</span><span class="cz-text">${labelText}</span></span>
+        </div>`
+      }).join('')
+      if (!state.cuts.length) {
+        html += `<div class="strip-empty"><span><b>双击</b>时间轴空白处添加移除段，或点右上角「添加移除段」</span></div>`
+      }
+    }
+    els.stripOverlay.innerHTML = html
+    if (d.mode === 'remove') {
+      els.stripOverlay.querySelectorAll('.cut-zone').forEach((zone) => {
+        const w = zone.getBoundingClientRect().width
+        if (w < 78) zone.classList.add('compact')
+        if (w < 24) zone.classList.add('tiny')
+      })
+    }
+  }
+
+  function renderTrack(d) {
+    let html = ''
+    if (d.mode === 'keep') {
+      const left = d.pA
+      const width = Math.max(0, d.pB - d.pA)
+      html = `<div class="trk-seg kept" style="left:${left}%;width:${width}%"></div>`
+    } else {
+      html += d.segments.map((seg) => {
+        const left = (seg.start / TOTAL) * 100
+        const width = ((seg.end - seg.start) / TOTAL) * 100
+        return `<div class="trk-seg kept" style="left:${left}%;width:${width}%"></div>`
+      }).join('')
+      html += state.cuts.map((cut) => {
+        const left = (cut.start / TOTAL) * 100
+        const width = ((cut.end - cut.start) / TOTAL) * 100
+        const active = cut.id === state.activeCutId
+        return `<div class="trk-seg cut${active ? ' active' : ''}" style="left:${left}%;width:${width}%"></div>`
+      }).join('')
+    }
+    els.trackSegs.innerHTML = html
+  }
+
+  function renderRibbon(d) {
+    if (d.mode === 'keep') {
+      const { start, end } = state.keepRange
+      els.ribbon.classList.remove('dense')
+      els.ribbon.innerHTML = `<div class="rib-seg" style="flex-grow:1">
+        <span class="seg-name">保留片段</span>
+        <span class="seg-range">${fmtInputShort(start)} → ${fmtInputShort(end)}</span>
+        <span class="seg-dur">${fmtShort(d.kept)}</span>
+      </div>`
+      els.ribbonCaption.innerHTML = `<b>1</b> 段 · 无拼接`
+      return
+    }
+    const segs = d.segments
+    let html = ''
+    segs.forEach((seg, i) => {
+      const dur = seg.end - seg.start
+      if (i > 0) {
+        const cut = state.cuts.find((c) => Math.abs(c.end - seg.start) < 0.001)
+        if (cut) {
+          const cutNo = state.cuts.findIndex((c) => c.id === cut.id) + 1
+          const cutDur = cut.end - cut.start
+          html += `<button class="rib-seam" type="button" data-seam-cut="${cut.id}"
+            aria-label="试播切段 ${cutNo} 的接缝，跳过 ${fmtShort(cutDur)}"
+            title="切段 ${cutNo} · 接缝：跳过 ${fmtShort(cutDur)}（点击试播）">
+            <span class="seam-ico">${scissorsSm}</span>
+          </button>`
+        }
+      }
+      const name = segs.length === 1 ? '保留片段' : `保留 ${i + 1}`
+      html += `<div class="rib-seg" style="flex-grow:${dur}" title="保留 ${i + 1}：${fmtInput(seg.start)} → ${fmtInput(seg.end)}（${fmtShort(dur)}）">
+        <span class="seg-name">${name}</span>
+        <span class="seg-range">${fmtInputShort(seg.start)} → ${fmtInputShort(seg.end)}</span>
+        <span class="seg-dur">${fmtShort(dur)}</span>
+      </div>`
+    })
+    els.ribbon.classList.toggle('dense', state.cuts.length >= 6)
+    els.ribbon.innerHTML = html
+    // 按真实像素宽度自适应折叠：先收掉时间范围，再只留时长
+    els.ribbon.querySelectorAll('.rib-seg').forEach((seg) => {
+      if (seg.scrollWidth > seg.clientWidth) seg.classList.add('compact')
+      if (seg.scrollWidth > seg.clientWidth) seg.classList.add('tiny')
+      if (seg.clientWidth < 40) seg.classList.add('micro')
+    })
+    els.ribbonCaption.innerHTML = state.cuts.length === 0
+      ? `<b>保留全片</b> · 尚未移除`
+      : `保留 <b>${segs.length}</b> 段 · 接缝 <b>${d.seams}</b> 处 · 跳过 <b>${fmtShort(d.removed)}</b>`
+  }
+
+  function render() {
+    sortCuts()
+    if (state.mode === 'remove' && !state.cuts.some((c) => c.id === state.activeCutId)) {
+      state.activeCutId = state.cuts[0]?.id ?? null
+    }
+    const d = derive()
+    const mode = state.mode
+    els.dialog.dataset.mode = mode
+
+    document.querySelectorAll('.mode-tab').forEach((tab) => {
+      const active = tab.dataset.mode === mode
+      tab.classList.toggle('active', active)
+      tab.setAttribute('aria-selected', active ? 'true' : 'false')
+    })
+    els.modeHint.innerHTML = mode === 'remove'
+      ? '<b>标记要移除的若干段</b>，其余内容按原顺序自动拼接成片（支持多段移除）'
+      : '<b>只保留所选范围</b>，范围外的内容全部裁掉'
+
+    if (mode === 'remove') {
+      els.secSub.textContent = '拖 A/B 调整 · 双击空白加段'
+      renderCutBar()
+    } else {
+      els.secSub.innerHTML = '拖动 A / B 切点，或聚焦后按 <kbd>←</kbd> <kbd>→</kbd> 微调 1 秒（<kbd>Shift</kbd> 10 秒）'
+      els.cutChips.innerHTML = ''
+    }
+
+    const ac = d.active
+    const inputsDisabled = mode === 'remove' && !ac
+    setFieldEnabled(!inputsDisabled)
+
+    els.labelA.textContent = mode === 'remove'
+      ? (ac ? `切段 ${d.activeIndex + 1} · 开始` : '移除开始')
+      : '开始时间'
+    els.labelB.textContent = mode === 'remove'
+      ? (ac ? `切段 ${d.activeIndex + 1} · 结束` : '移除结束')
+      : '结束时间'
+
+    const bA = ac ? ac.start : (mode === 'keep' ? state.keepRange.start : 0)
+    const bB = ac ? ac.end : (mode === 'keep' ? state.keepRange.end : 0)
+    if (inputsDisabled) {
+      els.inputA.value = ''
+      els.inputB.value = ''
+      els.inputA.placeholder = '00:00:00'
+      els.inputB.placeholder = '00:00:00'
+    } else {
+      if (state.inputError?.field !== 'start') els.inputA.value = fmtInput(bA)
+      if (state.inputError?.field !== 'end') els.inputB.value = fmtInput(bB)
+    }
+    els.wrapA.classList.toggle('invalid', state.inputError?.field === 'start')
+    els.wrapB.classList.toggle('invalid', state.inputError?.field === 'end')
+    els.fieldError.hidden = !state.inputError
+    if (state.inputError) els.fieldErrorText.textContent = state.inputError.message
+
+    // Handles (active cut only in remove mode)
+    els.handleA.classList.toggle('hide', inputsDisabled)
+    els.handleB.classList.toggle('hide', inputsDisabled)
+    if (!inputsDisabled) {
+      els.handleA.style.left = d.pA + '%'
+      els.handleB.style.left = d.pB + '%'
+      els.tipA.textContent = `A · ${fmtInput(bA)}`
+      els.tipB.textContent = `B · ${fmtInput(bB)}`
+      els.handleA.setAttribute('aria-valuenow', String(bA))
+      els.handleB.setAttribute('aria-valuenow', String(bB))
+      els.handleA.setAttribute('aria-valuetext', fmtInput(bA))
+      els.handleB.setAttribute('aria-valuetext', fmtInput(bB))
+      const prefix = mode === 'remove' && ac ? `切段 ${d.activeIndex + 1} ` : ''
+      els.handleA.setAttribute('aria-label', `${prefix}开始时间`)
+      els.handleB.setAttribute('aria-label', `${prefix}结束时间`)
+      els.handleA.classList.toggle('edge-l', d.pA < 8)
+      els.handleB.classList.toggle('edge-r', d.pB > 92)
+    }
+
+    // Flags A / B for active selection
+    if (inputsDisabled) {
+      els.flagA.classList.add('collapsed')
+      els.flagB.classList.add('collapsed')
+    } else {
+      els.flagA.classList.remove('collapsed')
+      els.flagB.classList.remove('collapsed')
+      els.flagA.style.left = d.pA + '%'
+      els.flagB.style.left = d.pB + '%'
+      els.flagA.innerHTML = `<span>A</span><b>${fmtShort(bA)}</b>`
+      els.flagB.innerHTML = `<span>B</span><b>${fmtShort(bB)}</b>`
+      els.flagA.classList.toggle('edge-l', d.pA < 7)
+      els.flagB.classList.toggle('edge-r', d.pB > 93)
+      const stripW = els.stripWrap.clientWidth || 1
+      const distPx = (stripW * Math.abs(d.pB - d.pA)) / 100
+      els.flagB.classList.toggle('collapsed', distPx < 86 && d.pA >= 7 && d.pB <= 93)
+    }
+
+    renderStripOverlay(d)
+    els.previewHead.style.left = clamp((state.playhead / TOTAL) * 100, 0, 100) + '%'
+    renderTrack(d)
+    renderRibbon(d)
+
+    // Summary
+    els.resultDuration.textContent = fmtShort(d.kept)
+    const pct = TOTAL > 0 ? ((d.kept - TOTAL) / TOTAL) * 100 : 0
+    els.resultPercent.textContent = `${pct.toFixed(1)}%`
+    els.resultPercent.classList.toggle('zero', Math.abs(pct) < 0.05)
+    els.resultPercent.title = '成片时长相对原片的变化'
+    if (mode === 'remove') {
+      els.resultSub.textContent = state.cuts.length === 0
+        ? '尚未添加移除段'
+        : `原片 ${fmtShort(TOTAL)} · 跳过 ${fmtShort(d.removed)}`
+    } else {
+      els.resultSub.textContent = `原片 ${fmtShort(TOTAL)} · 裁掉 ${fmtShort(d.removed)}`
+    }
+    els.stageModeChip.innerHTML = mode === 'remove'
+      ? `成片 <b>${fmtShort(d.kept)}</b>`
+      : `保留 <b>${fmtShort(d.kept)}</b>`
+
+    // Primary action
+    els.btnVerb.textContent = mode === 'remove'
+      ? (state.cuts.length ? `移除 ${state.cuts.length} 段` : '移除区间')
+      : '开始裁剪'
+    els.btnChip.textContent = `成片 ${fmtShort(d.kept)}`
+    els.btnPrimary.disabled = Boolean(state.inputError) || state.processing || (mode === 'remove' && state.cuts.length === 0)
+
+    renderPreviewActions()
+    syncPlayheadUI()
+  }
+
+  const previewPlayIcon = `<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 1.8v8.4a.6.6 0 0 0 .92.5l6.4-4.2a.6.6 0 0 0 0-1l-6.4-4.2A.6.6 0 0 0 3 1.8z"/></svg>`
+
+  function renderPreviewActions() {
+    const { mode } = state
+    const actions = []
+    if (mode === 'keep') {
+      actions.push({ act: 'start10', label: '起点 · 10s' })
+      actions.push({ act: 'end10', label: '终点 · 10s' })
+    } else {
+      const ac = activeCut()
+      if (ac) {
+        actions.push({
+          act: 'before3', label: '切段前 3s',
+          disabled: ac.start <= 0,
+          title: ac.start <= 0 ? '切段从片头开始，没有前段可试播' : '试播当前切段开始前 3 秒'
+        })
+        actions.push({
+          act: 'after3', label: '切段后 3s',
+          disabled: ac.end >= TOTAL,
+          title: ac.end >= TOTAL ? '切段到片尾结束，没有后段可试播' : '试播当前切段结束后 3 秒'
+        })
+        const seamable = ac.start > 0 && ac.end < TOTAL
+        actions.push({
+          act: 'seam', label: '接缝连播', seam: true,
+          disabled: !seamable,
+          title: seamable ? '试播当前切段的接缝：跳过该段后前后直接拼接' : '该切段位于片头或片尾，没有接缝可试播'
+        })
+      }
+    }
+    const activeAct = state.playing && state.clip ? state.clip.act : null
+    els.previewActions.innerHTML = actions.map((item) => `
+      <button class="mini-btn${item.seam ? ' seam' : ''}${activeAct === item.act ? ' active' : ''}" type="button"
+        data-preview="${item.act}"${item.disabled ? ' disabled' : ''}${item.title ? ` title="${item.title}"` : ''}>
+        ${item.seam ? scissorsSm : previewPlayIcon}${item.label}
+      </button>`).join('')
+  }
+
+  // ============================================================
+  // Playback
+  // ============================================================
+  function syncPlayheadUI() {
+    const p = clamp((state.playhead / TOTAL) * 100, 0, 100)
+    els.tcCurrent.textContent = fmtTenth(state.playhead)
+    els.transportBar.style.width = p + '%'
+    els.previewHead.style.left = p + '%'
+    els.playBtn.classList.toggle('playing', state.playing)
+    els.playBtn.setAttribute('aria-label', state.playing ? '暂停预览' : '播放预览')
+    if (state.playing && state.clip) {
+      const labels = {
+        start10: '试播：起点 10s', end10: '试播：终点 10s',
+        before3: '试播：切段前 3s', after3: '试播：切段后 3s',
+        seam: '试播：接缝连播', boundary: '试播：边界 1s'
+      }
+      els.previewLabel.textContent = labels[state.clip.act] || '预览中'
+      els.previewLabel.classList.add('active')
+    } else {
+      els.previewLabel.textContent = state.playing ? '预览中' : '预览就绪'
+      els.previewLabel.classList.toggle('active', state.playing)
+    }
+  }
+
+  let rafId = null
+  let lastTs = 0
+
+  function stopPlayback(redraw = true) {
+    state.playing = false
+    state.clip = null
+    if (rafId) cancelAnimationFrame(rafId)
+    rafId = null
+    syncPlayheadUI()
+    renderPreviewActions()
+    if (redraw) drawStage()
+  }
+
+  function playFrom(from, clip = null) {
+    if (rafId) cancelAnimationFrame(rafId)
+    state.playhead = clamp(from, 0, TOTAL)
+    state.clip = clip
+    state.playing = true
+    lastTs = performance.now()
+    syncPlayheadUI()
+    renderPreviewActions()
+    rafId = requestAnimationFrame(tick)
+  }
+
+  function tick(ts) {
+    if (!state.playing) return
+    const dt = Math.min((ts - lastTs) / 1000, 0.12)
+    lastTs = ts
+    let t = state.playhead + dt
+    let shouldStop = false
+
+    if (state.clip) {
+      const clip = state.clip
+      if (clip.seam && !clip.jumped) {
+        if (state.playhead < clip.seam.from && t >= clip.seam.from) {
+          const skipped = clip.seam.to - clip.seam.from
+          t = clip.seam.to
+          clip.jumped = true
+          flashSeam(skipped, clip.cutNumber)
+        }
+      }
+      if (t >= clip.to) {
+        t = clip.to
+        shouldStop = true
+      }
+    } else if (t >= TOTAL) {
+      t = TOTAL
+      shouldStop = true
+    }
+
+    state.playhead = t
+    syncPlayheadUI()
+    drawStage()
+
+    if (shouldStop) {
+      stopPlayback()
+      return
+    }
+    rafId = requestAnimationFrame(tick)
+  }
+
+  let seamTimer = null
+  function flashSeam(skipped, cutNo) {
+    const prefix = cutNo ? `切段 <b>${cutNo}</b> · ` : ''
+    els.seamFlash.innerHTML = `${scissorsSm}<span>${prefix}跳过 <b>${fmtShort(skipped)}</b>，前后直接拼接</span>`
+    els.seamFlash.classList.add('show')
+    els.stage.classList.remove('seam-hit')
+    void els.stage.offsetWidth
+    els.stage.classList.add('seam-hit')
+    clearTimeout(seamTimer)
+    seamTimer = setTimeout(() => {
+      els.seamFlash.classList.remove('show')
+      els.stage.classList.remove('seam-hit')
+    }, 1400)
+  }
+
+  function runPreviewAction(act) {
+    if (state.processing) return
+    const keep = state.keepRange
+    if (act === 'start10') {
+      playFrom(keep.start, { from: keep.start, to: Math.min(TOTAL, keep.start + 10), act, jumped: true })
+      return
+    }
+    if (act === 'end10') {
+      const from = Math.max(0, keep.end - 10)
+      playFrom(from, { from, to: keep.end, act, jumped: true })
+      return
+    }
+    const ac = activeCut()
+    if (!ac) return
+    const cutNo = activeCutIndex() + 1
+    if (act === 'before3') {
+      if (ac.start <= 0) return
+      const from = Math.max(0, ac.start - 3)
+      playFrom(from, { from, to: ac.start, act, jumped: true, cutNumber: cutNo })
+    } else if (act === 'after3') {
+      if (ac.end >= TOTAL) return
+      playFrom(ac.end, { from: ac.end, to: Math.min(TOTAL, ac.end + 3), act, jumped: true, cutNumber: cutNo })
+    } else if (act === 'seam') {
+      if (ac.start <= 0 || ac.end >= TOTAL) return
+      const from = Math.max(0, ac.start - 2.5)
+      const to = Math.min(TOTAL, ac.end + 2.5)
+      playFrom(from, { from, to, act, seam: { from: ac.start, to: ac.end }, cutNumber: cutNo, jumped: false })
+    }
+  }
+
+  // ============================================================
+  // Cut management & editing
+  // ============================================================
+  function clearInputError() {
+    if (state.inputError) {
+      state.inputError = null
+      els.wrapA.classList.remove('invalid')
+      els.wrapB.classList.remove('invalid')
+      els.fieldError.hidden = true
+    }
+  }
+
+  function dismissBanner() {
+    state.taskBanner = null
+    els.taskBanner.hidden = true
+  }
+
+  function dismissBannerIfSuccess() {
+    if (state.taskBanner === 'success') dismissBanner()
+  }
+
+  function selectCut(id) {
+    if (state.processing) return
+    const cut = state.cuts.find((c) => c.id === id)
+    if (!cut || state.activeCutId === id) return
+    stopPlayback(false)
+    clearInputError()
+    dismissBannerIfSuccess()
+    state.activeCutId = id
+    state.playhead = cut.start
+    render()
+    drawStage()
+  }
+
+  function addCutAt(time, { strict = false } = {}) {
+    if (state.processing) return false
+    const gaps = freeGaps()
+    if (!gaps.length) return false
+    let gap = gaps.find((g) => time >= g.lo && time <= g.hi)
+    if (!gap) {
+      if (strict) return false
+      gap = gaps.reduce((a, b) => (b.cap > a.cap ? b : a), gaps[0])
+    }
+    const len = Math.min(DEFAULT_NEW_CUT, gap.cap)
+    if (len < MIN_LEN) return false
+    const start = clamp(Math.round(clamp(time - len / 2, gap.lo, gap.hi - len)), gap.lo, gap.hi - len)
+    const end = start + len
+    stopPlayback(false)
+    clearInputError()
+    dismissBannerIfSuccess()
+    const cut = { id: state.nextCutId++, start, end }
+    state.cuts.push(cut)
+    sortCuts()
+    state.activeCutId = cut.id
+    state.playhead = cut.start
+    render()
+    drawStage()
+    return true
+  }
+
+  function deleteCut(id) {
+    if (state.processing) return
+    const idx = state.cuts.findIndex((c) => c.id === id)
+    if (idx < 0) return
+    stopPlayback(false)
+    clearInputError()
+    dismissBannerIfSuccess()
+    const wasActive = state.activeCutId === id
+    state.cuts.splice(idx, 1)
+    if (wasActive) {
+      const next = state.cuts[idx] || state.cuts[idx - 1] || null
+      state.activeCutId = next ? next.id : null
+      if (next) state.playhead = next.start
+    }
+    render()
+    drawStage()
+  }
+
+  function applyBoundary(which, rawValue, { preview = true, source = 'drag' } = {}) {
+    if (state.processing) return
+    if (state.mode === 'remove' && !activeCut()) return
+    clearInputError()
+    const prev = activeBoundary(which)
+    const next = clampBoundary(which, rawValue)
+    if (next === prev) {
+      render()
+      return
+    }
+    setActiveBoundary(which, next)
+    dismissBannerIfSuccess()
+    if (source === 'drag') state.playhead = next
+    render()
+    if (!state.playing) drawStage()
+    if (preview) boundaryPreview(which)
+  }
+
+  let boundaryTimer = null
+  function boundaryPreview(which) {
+    clearTimeout(boundaryTimer)
+    boundaryTimer = setTimeout(() => {
+      if (state.processing) return
+      if (state.mode === 'keep') {
+        const { start, end } = state.keepRange
+        if (which === 'start') {
+          playFrom(start, { from: start, to: Math.min(TOTAL, start + 1), act: 'boundary', jumped: true })
+        } else {
+          playFrom(end, { from: end, to: Math.min(TOTAL, end + 1), act: 'boundary', jumped: true })
+        }
+        return
+      }
+      const ac = activeCut()
+      if (!ac) return
+      const cutNumber = activeCutIndex() + 1
+      if (which === 'start') {
+        const from = Math.max(0, ac.start - 1)
+        if (ac.start - from < 0.2) {
+          playFrom(0, { from: 0, to: Math.min(1, TOTAL), act: 'boundary', jumped: true, cutNumber })
+        } else {
+          playFrom(from, { from, to: ac.start, act: 'boundary', jumped: true, cutNumber })
+        }
+      } else {
+        playFrom(ac.end, { from: ac.end, to: Math.min(TOTAL, ac.end + 1), act: 'boundary', jumped: true, cutNumber })
+      }
+    }, 140)
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode || state.processing) return
+    stopPlayback(false)
+    clearInputError()
+    dismissBannerIfSuccess()
+    state.mode = mode
+    if (mode === 'remove') {
+      if (state.cuts.length && !activeCut()) state.activeCutId = state.cuts[0].id
+      const ac = activeCut()
+      state.playhead = ac ? ac.start : 0
+    } else {
+      state.playhead = state.keepRange.start
+    }
+    render()
+    drawStage()
+  }
+
+  // ============================================================
+  // Inputs & steppers
+  // ============================================================
+  let skipBlurField = null
+
+  function commitInput(which) {
+    if (state.processing) return
+    const isRemove = state.mode === 'remove'
+    const ac = activeCut()
+    if (isRemove && !ac) return
+    const el = which === 'start' ? els.inputA : els.inputB
+    const raw = parseTime(el.value)
+    const idxNo = isRemove ? activeCutIndex() + 1 : 0
+    const label = isRemove
+      ? `切段 ${idxNo}${which === 'start' ? '开始' : '结束'}`
+      : (which === 'start' ? '开始时间' : '结束时间')
+
+    const fail = (msg) => {
+      state.inputError = { field: which, message: msg }
+      render()
+      el.focus()
+    }
+    if (!Number.isFinite(raw)) {
+      fail(`${label}格式无效，请输入 HH:MM:SS（例如 00:00:34）`)
+      return
+    }
+    const v = Math.round(raw)
+    if (v < 0 || v > TOTAL) {
+      fail(`${label}需在 00:00:00 至 ${fmtInput(TOTAL)} 之间`)
+      return
+    }
+
+    if (!isRemove) {
+      const { start, end } = state.keepRange
+      if (which === 'start') {
+        if (v > end - MIN_LEN) { fail('开始时间需早于结束时间至少 1 秒'); return }
+      } else if (v < start + MIN_LEN) {
+        fail('结束时间需晚于开始时间至少 1 秒')
+        return
+      }
+      clearInputError()
+      stopPlayback(false)
+      state.keepRange[which] = v
+      dismissBannerIfSuccess()
+      render()
+      boundaryPreview(which)
+      return
+    }
+
+    // remove mode: 校验切段与相邻切段、成片最短时长
+    const idx = activeCutIndex()
+    const prevCut = state.cuts[idx - 1]
+    const nextCut = state.cuts[idx + 1]
+    const others = sumCuts() - (ac.end - ac.start)
+    if (which === 'start') {
+      if (v > ac.end - MIN_LEN) {
+        fail(`切段 ${idxNo} 开始需早于结束至少 1 秒`)
+        return
+      }
+      if (prevCut && v < prevCut.end + MIN_GAP) {
+        fail(`切段 ${idxNo} 开始需晚于切段 ${idxNo - 1} 结束至少 ${MIN_GAP} 秒`)
+        return
+      }
+      if (TOTAL - (others + (ac.end - v)) < MIN_LEN) {
+        fail('移除后成片至少需要保留 1 秒内容')
+        return
+      }
+    } else {
+      if (v < ac.start + MIN_LEN) {
+        fail(`切段 ${idxNo} 结束需晚于开始至少 1 秒`)
+        return
+      }
+      if (nextCut && v > nextCut.start - MIN_GAP) {
+        fail(`切段 ${idxNo} 结束需早于切段 ${idxNo + 1} 开始至少 ${MIN_GAP} 秒`)
+        return
+      }
+      if (TOTAL - (others + (v - ac.start)) < MIN_LEN) {
+        fail('移除后成片至少需要保留 1 秒内容')
+        return
+      }
+    }
+    clearInputError()
+    stopPlayback(false)
+    ac[which] = v
+    dismissBannerIfSuccess()
+    render()
+    boundaryPreview(which)
+  }
+
+  function nudge(which, delta) {
+    if (state.processing) return
+    if (state.mode === 'remove' && !activeCut()) return
+    clearInputError()
+    applyBoundary(which, activeBoundary(which) + delta, { preview: true, source: 'nudge' })
+  }
+
+  // ============================================================
+  // Events
+  // ============================================================
+  document.querySelectorAll('.mode-tab').forEach((tab) => {
+    tab.addEventListener('click', () => setMode(tab.dataset.mode))
+  })
+
+  const dragState = { pointerId: null, which: null, moved: false }
+
+  function timeFromClientX(clientX) {
+    const rect = els.slider.getBoundingClientRect()
+    if (!rect.width) return 0
+    return clamp(((clientX - rect.left) / rect.width) * TOTAL, 0, TOTAL)
+  }
+
+  function updateFromPointer(clientX) {
+    if (!dragState.which) return
+    const value = timeFromClientX(clientX)
+    const next = clampBoundary(dragState.which, value)
+    if (next !== activeBoundary(dragState.which)) {
+      dragState.moved = true
+      setActiveBoundary(dragState.which, next)
+      state.playhead = next
+      render()
+      if (!state.playing) drawStage()
+    }
+  }
+
+  function bindHandle(el, which) {
+    el.addEventListener('pointerdown', (ev) => {
+      if (state.processing) return
+      if (state.mode === 'remove' && !activeCut()) return
+      ev.preventDefault()
+      stopPlayback(false)
+      clearInputError()
+      dismissBannerIfSuccess()
+      dragState.pointerId = ev.pointerId
+      dragState.which = which
+      dragState.moved = false
+      try { el.setPointerCapture(ev.pointerId) } catch {}
+      el.classList.add('dragging')
+      els.slider.classList.add('dragging')
+    })
+    el.addEventListener('pointermove', (ev) => {
+      if (dragState.pointerId !== ev.pointerId || dragState.which !== which) return
+      updateFromPointer(ev.clientX)
+    })
+    const finish = (ev) => {
+      if (dragState.pointerId !== ev.pointerId || dragState.which !== which) return
+      el.classList.remove('dragging')
+      els.slider.classList.remove('dragging')
+      try { el.releasePointerCapture(ev.pointerId) } catch {}
+      const moved = dragState.moved
+      dragState.pointerId = null
+      dragState.which = null
+      if (moved) boundaryPreview(which)
+    }
+    el.addEventListener('pointerup', finish)
+    el.addEventListener('pointercancel', finish)
+
+    el.addEventListener('keydown', (ev) => {
+      if (state.processing) return
+      if (state.mode === 'remove' && !activeCut()) return
+      const step = ev.shiftKey ? 10 : 1
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') {
+        ev.preventDefault()
+        applyBoundary(which, activeBoundary(which) - step, { preview: true })
+      } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {
+        ev.preventDefault()
+        applyBoundary(which, activeBoundary(which) + step, { preview: true })
+      } else if (ev.key === 'Home') {
+        ev.preventDefault()
+        const target = which === 'start' ? 0 : activeBoundary('start') + MIN_LEN
+        applyBoundary(which, target, { preview: true })
+      } else if (ev.key === 'End') {
+        ev.preventDefault()
+        const target = which === 'start' ? activeBoundary('end') - MIN_LEN : TOTAL
+        applyBoundary(which, target, { preview: true })
+      }
+    })
+  }
+  bindHandle(els.handleA, 'start')
+  bindHandle(els.handleB, 'end')
+
+  // Slider track: click a cut band to select it, or click kept area to scrub playhead
+  els.slider.addEventListener('pointerdown', (ev) => {
+    if (state.processing) return
+    if (ev.target.closest('.handle')) return
+    const t = timeFromClientX(ev.clientX)
+    if (state.mode === 'remove') {
+      const hit = state.cuts.find((c) => t >= c.start && t <= c.end)
+      if (hit) {
+        selectCut(hit.id)
+        return
+      }
+      stopPlayback(false)
+      state.playhead = t
+      syncPlayheadUI()
+      drawStage()
+    }
+  })
+
+  // Storyboard strip interactions:
+  //  - remove mode: click cut zone = select; click kept area = scrub; dblclick empty = add cut at that point
+  //  - keep mode: click = move nearest boundary
+  const timeFromStripClick = (clientX) => {
+    const rect = els.stripWrap.getBoundingClientRect()
+    if (!rect.width) return 0
+    return clamp(((clientX - rect.left) / rect.width) * TOTAL, 0, TOTAL)
+  }
+
+  els.stripWrap.addEventListener('click', (ev) => {
+    if (state.processing) return
+    const zone = ev.target.closest('.cut-zone')
+    if (state.mode === 'remove') {
+      if (zone) {
+        selectCut(Number(zone.dataset.cutId))
+        return
+      }
+      const t = timeFromStripClick(ev.clientX)
+      stopPlayback(false)
+      state.playhead = t
+      syncPlayheadUI()
+      drawStage()
+      return
+    }
+    const t = timeFromStripClick(ev.clientX)
+    const which = Math.abs(t - state.keepRange.start) <= Math.abs(t - state.keepRange.end) ? 'start' : 'end'
+    stopPlayback(false)
+    applyBoundary(which, t, { preview: true })
+  })
+
+  els.stripWrap.addEventListener('dblclick', (ev) => {
+    if (state.processing || state.mode !== 'remove') return
+    if (ev.target.closest('.cut-zone')) return
+    ev.preventDefault()
+    window.getSelection?.()?.removeAllRanges?.()
+    const t = timeFromStripClick(ev.clientX)
+    addCutAt(t, { strict: true })
+  })
+
+  els.stripWrap.addEventListener('keydown', (ev) => {
+    const zone = ev.target.closest?.('.cut-zone')
+    if (!zone) return
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault()
+      selectCut(Number(zone.dataset.cutId))
+    }
+  })
+
+  // Cut chip list (select / delete)
+  els.cutChips.addEventListener('click', (ev) => {
+    const del = ev.target.closest('[data-del-cut]')
+    if (del) {
+      ev.stopPropagation()
+      deleteCut(Number(del.dataset.delCut))
+      return
+    }
+    const chip = ev.target.closest('.cut-chip')
+    if (chip) selectCut(Number(chip.dataset.cutId))
+  })
+
+  // Add cut button
+  els.addCutBtn.addEventListener('click', () => {
+    if (state.processing) return
+    const added = addCutAt(state.playhead, { strict: false })
+    if (!added) return
+  })
+
+  // Ribbon seam buttons: select that cut + play seam preview
+  els.ribbon.addEventListener('click', (ev) => {
+    const seam = ev.target.closest('[data-seam-cut]')
+    if (!seam || state.processing) return
+    const id = Number(seam.dataset.seamCut)
+    if (state.activeCutId !== id) selectCut(id)
+    runPreviewAction('seam')
+  })
+
+  // Inputs
+  els.inputA.addEventListener('focus', () => { if (!els.inputA.disabled) els.inputA.select() })
+  els.inputB.addEventListener('focus', () => { if (!els.inputB.disabled) els.inputB.select() })
+  els.inputA.addEventListener('blur', () => {
+    if (skipBlurField === 'start') { skipBlurField = null; return }
+    commitInput('start')
+  })
+  els.inputB.addEventListener('blur', () => {
+    if (skipBlurField === 'end') { skipBlurField = null; return }
+    commitInput('end')
+  })
+  const inputKeydown = (which) => (ev) => {
+    const el = which === 'start' ? els.inputA : els.inputB
+    if (el.disabled) return
+    if (ev.key === 'Enter') {
+      ev.preventDefault()
+      el.blur()
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault()
+      skipBlurField = which
+      clearInputError()
+      render()
+      el.blur()
+    } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+      ev.preventDefault()
+      nudge(which, (ev.key === 'ArrowUp' ? 1 : -1) * (ev.shiftKey ? 10 : 1))
+    }
+  }
+  els.inputA.addEventListener('keydown', inputKeydown('start'))
+  els.inputB.addEventListener('keydown', inputKeydown('end'))
+
+  document.querySelectorAll('.step-btn').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      if (state.processing || btn.disabled) return
+      const [which, raw] = btn.dataset.nudge.split(':')
+      const base = Number(raw)
+      nudge(which, base * (ev.shiftKey ? 10 : 1))
+      btn.focus()
+    })
+  })
+
+  // Preview buttons (delegated)
+  els.previewActions.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-preview]')
+    if (!btn || btn.disabled || state.processing) return
+    const act = btn.dataset.preview
+    if (state.playing && state.clip?.act === act) {
+      stopPlayback()
+      return
+    }
+    runPreviewAction(act)
+  })
+
+  // Main play / pause
+  els.playBtn.addEventListener('click', () => {
+    if (state.processing) return
+    if (state.playing) {
+      stopPlayback()
+      return
+    }
+    const from = state.playhead >= TOTAL - 0.05 ? 0 : state.playhead
+    playFrom(from, null)
+  })
+
+  // Options & banner close & cancel
+  document.querySelectorAll('.opt input').forEach((input) => {
+    input.addEventListener('change', () => dismissBannerIfSuccess())
+  })
+  els.taskClose.addEventListener('click', dismissBanner)
+
+  const resetTransient = () => {
+    stopPlayback()
+    clearInputError()
+    dismissBanner()
+  }
+  $('#btnCancel').addEventListener('click', resetTransient)
+  document.querySelector('.icon-btn').addEventListener('click', resetTransient)
+
+  // ============================================================
+  // Submit — simulate background task + feedback states
+  // ============================================================
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  els.btnPrimary.addEventListener('click', async () => {
+    if (state.processing || els.btnPrimary.disabled) return
+    stopPlayback()
+    clearInputError()
+    const d = derive()
+    const mode = state.mode
+    const cutCount = state.cuts.length
+    const seams = d.seams
+    state.processing = true
+    els.dialog.classList.add('is-processing')
+    els.btnPrimary.classList.add('loading')
+    els.btnPrimary.disabled = true
+    els.btnVerb.textContent = '正在裁剪…'
+    showTaskBanner('processing', mode === 'remove'
+      ? `正在生成成片 · 移除 <b>${cutCount}</b> 段 / 拼接 <b>${seams}</b> 处`
+      : `正在裁剪视频 · 保留 <b>${fmtShort(d.kept)}</b>`)
+    if (els.body) els.body.scrollTop = els.body.scrollHeight
+    await sleep(1500)
+    state.processing = false
+    els.dialog.classList.remove('is-processing')
+    els.btnPrimary.classList.remove('loading')
+    render()
+    showTaskBanner('success', mode === 'remove'
+      ? `裁剪完成 · 已生成成片 <b>${fmtShort(d.kept)}</b>，已移除 <b>${cutCount}</b> 段（<b>${fmtShort(d.removed)}</b>）并拼接完成`
+      : `裁剪完成 · 已生成成片 <b>${fmtShort(d.kept)}</b>`)
+    if (els.body) els.body.scrollTop = els.body.scrollHeight
+  })
+
+  function showTaskBanner(type, html) {
+    state.taskBanner = type
+    els.taskBanner.hidden = false
+    els.taskBanner.classList.toggle('success', type === 'success')
+    els.taskIcon.innerHTML = type === 'processing'
+      ? '<span class="tb-spin"></span>'
+      : '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M5 8.2l2.1 2.1L11.2 6"/></svg>'
+    els.taskText.innerHTML = html
+  }
+
+  // Resize observers keep canvases crisp; debounce a re-render for pixel-based label folding
+  let resizeTimer = null
+  if ('ResizeObserver' in window) {
+    const ro = new ResizeObserver(() => { drawStrip(); drawStage() })
+    ro.observe(els.stripWrap)
+    ro.observe(els.stage)
+  }
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      drawStrip()
+      drawStage()
+      if (!state.processing && document.activeElement?.classList?.contains('time-input') !== true && !state.inputError) render()
+    }, 160)
+  })
+
+  // Kick-off
+  buildRuler()
+  render()
+  requestAnimationFrame(() => { drawStrip(); drawStage() })
+})()
+
+</script>
+</body>
+</html>

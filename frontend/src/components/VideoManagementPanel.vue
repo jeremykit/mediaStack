@@ -437,6 +437,7 @@
       :video-id="trimmingVideo?.id || 0"
       :video-url="trimVideoUrl"
       :duration="trimmingVideo?.duration || 0"
+      :video-title="trimmingVideo?.title || ''"
       @success="handleTrimSuccess"
     />
   </div>

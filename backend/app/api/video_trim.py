@@ -22,6 +22,11 @@ async def trim_video(
     """
     Start trimming a video.
 
+    Supports two modes:
+    - keep: keep [start_time, end_time] (existing behavior).
+    - remove: cut out one or more intervals in `remove_segments` and concatenate
+      the remaining segments in order (all copy, no re-encode).
+
     Both recorded and uploaded video files can be trimmed.
     After trimming, the video status is reset to 'pending' for re-approval.
     """
@@ -33,6 +38,8 @@ async def trim_video(
             extract_audio=request.extract_audio,
             keep_original=request.keep_original,
             db=db,
+            mode=request.mode,
+            remove_segments=request.remove_segments,
         )
         return task
     except ValueError as e:

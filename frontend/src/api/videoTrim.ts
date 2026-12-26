@@ -1,13 +1,21 @@
 import api from './index'
 
 export type TrimTaskStatus = 'pending' | 'processing' | 'completed' | 'failed'
+export type TrimMode = 'keep' | 'remove'
+
+export interface TrimSegment {
+  start: number
+  end: number
+}
 
 export interface TrimTask {
   id: number
   video_id: number
   status: TrimTaskStatus
+  mode?: TrimMode
   start_time: number
   end_time: number
+  segments?: TrimSegment[]
   extract_audio: boolean
   keep_original: boolean
   audio_bitrate: string
@@ -19,8 +27,10 @@ export interface TrimTask {
 }
 
 export interface TrimVideoRequest {
+  mode?: TrimMode
   start_time: number
   end_time: number
+  remove_segments?: TrimSegment[]
   extract_audio: boolean
   keep_original: boolean
 }
