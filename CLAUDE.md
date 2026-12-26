@@ -114,6 +114,12 @@ Access the application at `http://localhost`.
 - `src/stores/` - Pinia state management stores
 - `src/router/` - Vue Router configuration
 
+**Content Management Views:**
+- `src/components/VideoManagementPanel.vue` - shared panel for both 录制管理 (`source-type="recorded"`) and 视频管理 (`source-type="uploaded"`); every list request passes `source_type` to `GET /api/videos`, and the panel exposes `refresh()` for parent views
+- `src/components/UploadDialog.vue` - chunked upload dialog mounted at the top-right of 视频管理; emits `uploaded` to refresh the list
+- `/admin/upload` is no longer a menu item; the route redirects to `/admin/videos`
+- Both `recorded` and `uploaded` video files can be trimmed (`video_trimmer.py` only checks `file_type == video`)
+
 ### Data Flow
 
 **Recording Workflow:**

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.config import settings
-from app.models import VideoFile, VideoTrimTask, TrimStatus, SourceType, VideoStatus
+from app.models import VideoFile, VideoTrimTask, TrimStatus, FileType, VideoStatus
 
 
 class VideoTrimmerService:
@@ -52,9 +52,9 @@ class VideoTrimmerService:
         if not video:
             raise ValueError("Video not found")
 
-        # Validate video is recorded (not uploaded)
-        if video.source_type != SourceType.recorded:
-            raise ValueError("Only recorded videos can be trimmed")
+        # Validate media type: both recorded and uploaded videos can be trimmed
+        if video.file_type != FileType.video:
+            raise ValueError("Only video files can be trimmed")
 
         # Validate times
         if start_time < 0:

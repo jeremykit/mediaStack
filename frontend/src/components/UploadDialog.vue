@@ -1,8 +1,12 @@
 <template>
-  <div class="upload-page">
-    <div class="page-header">
-      <h2>文件上传</h2>
-    </div>
+  <el-dialog
+    v-model="visible"
+    title="上传文件"
+    width="640px"
+    :close-on-click-modal="false"
+    :before-close="handleBeforeClose"
+    :class="{ 'mobile-dialog': isMobile }"
+  >
 
     <!-- Upload Area -->
     <div
@@ -96,31 +100,40 @@
       </el-form>
     </el-card>
 
-    <!-- Upload History -->
-    <div v-if="uploadHistory.length > 0" class="upload-history">
-      <h3>上传历史</h3>
-      <el-table :data="uploadHistory" stripe>
-        <el-table-column prop="filename" label="文件名" />
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'completed' ? 'success' : 'danger'">
-              {{ row.status === 'completed' ? '成功' : '失败' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="video_id" label="视频ID" width="100" />
-      </el-table>
-    </div>
-  </div>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ref, reactive, computed, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
-import { uploadApi } from '../../api/upload'
-import { categoriesApi, type Category } from '../../api/categories'
-import { tagsApi, type Tag } from '../../api/tags'
+import { uploadApi } from '../api/upload'
+import { categoriesApi, type Category } from '../api/categories'
+import { tagsApi, type Tag } from '../api/tags'
+
+const props = defineProps<{ modelValue: boolean }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: boolean): void
+  (e: 'uploaded'): void
+}>()
+
+const isMobile = ref(window.innerWidth < 768)
+const visible = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit('update:modelValue', value)
+})
+
+const handleBeforeClose = async (done: () => void) => {
+  if (currentUpload.value?.status === 'uploading') {
+    try {
+      await ElMessageBox.confirm('上传仍在进行，确定取消并关闭吗？', '提示', { type: 'warning' })
+      await cancelUpload()
+    } catch {
+      return
+    }
+  }
+  done()
+}
 
 const fileInput = ref<HTMLInputElement>()
 const isDragover = ref(false)
@@ -148,14 +161,6 @@ const completeForm = reactive({
   category_id: null as number | null,
   tag_ids: [] as number[]
 })
-
-interface UploadHistoryItem {
-  filename: string
-  status: 'completed' | 'failed'
-  video_id?: number
-}
-
-const uploadHistory = ref<UploadHistoryItem[]>([])
 
 const uploadProgress = computed(() => {
   if (!currentUpload.value) return 0
@@ -198,6 +203,11 @@ const handleFileSelect = (e: Event) => {
 }
 
 const startUpload = async (file: File) => {
+  if (currentUpload.value?.status === 'uploading') {
+    ElMessage.warning('已有文件正在上传，请等待完成或先取消')
+    return
+  }
+
   // Validate file type
   const ext = file.name.toLowerCase().split('.').pop()
   const allowedExts = ['mp4', 'mp3', 'wav', 'aac', 'flac']
@@ -302,16 +312,10 @@ const completeUpload = async () => {
 
   completing.value = true
   try {
-    const result = await uploadApi.complete(currentUpload.value.taskId, {
+    await uploadApi.complete(currentUpload.value.taskId, {
       title: completeForm.title || undefined,
       category_id: completeForm.category_id || undefined,
       tag_ids: completeForm.tag_ids.length > 0 ? completeForm.tag_ids : undefined
-    })
-
-    uploadHistory.value.unshift({
-      filename: currentUpload.value.filename,
-      status: 'completed',
-      video_id: result.data.video_id
     })
 
     ElMessage.success('上传完成')
@@ -322,14 +326,11 @@ const completeUpload = async () => {
     completeForm.title = ''
     completeForm.category_id = null
     completeForm.tag_ids = []
+
+    emit('uploaded')
+    visible.value = false
   } catch (e: any) {
     ElMessage.error(e.response?.data?.detail || '完成上传失败')
-    if (currentUpload.value) {
-      uploadHistory.value.unshift({
-        filename: currentUpload.value.filename,
-        status: 'failed'
-      })
-    }
   } finally {
     completing.value = false
   }
@@ -353,32 +354,19 @@ const loadTags = async () => {
   }
 }
 
-onMounted(() => {
-  loadCategories()
-  loadTags()
+watch(() => props.modelValue, (open) => {
+  if (open) {
+    loadCategories()
+    loadTags()
+  }
 })
 </script>
 
 <style scoped>
-.upload-page {
-  padding: 0;
-}
-
-.page-header {
-  margin-bottom: 24px;
-}
-
-.page-header h2 {
-  font-size: 20px;
-  font-weight: 600;
-  color: #fff;
-  margin: 0;
-}
-
 .upload-area {
   border: 2px dashed rgba(255, 255, 255, 0.1);
   border-radius: 12px;
-  padding: 60px 20px;
+  padding: 40px 20px;
   text-align: center;
   cursor: pointer;
   transition: all 0.3s;
@@ -443,17 +431,6 @@ onMounted(() => {
   margin-top: 20px;
 }
 
-.upload-history {
-  margin-top: 40px;
-}
-
-.upload-history h3 {
-  margin-bottom: 16px;
-  font-size: 18px;
-  font-weight: 600;
-  color: #fff;
-}
-
 /* Button styles */
 :deep(.el-button) {
   border-radius: 8px;
@@ -509,12 +486,8 @@ onMounted(() => {
 
 /* ==================== Mobile Responsive ==================== */
 @media (max-width: 768px) {
-  .page-header h2 {
-    font-size: 18px;
-  }
-
   .upload-area {
-    padding: 40px 16px;
+    padding: 32px 16px;
   }
 
   .upload-text {

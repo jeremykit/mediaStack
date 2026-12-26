@@ -22,7 +22,7 @@ async def trim_video(
     """
     Start trimming a video.
 
-    Only recorded videos (source_type='recorded') can be trimmed.
+    Both recorded and uploaded video files can be trimmed.
     After trimming, the video status is reset to 'pending' for re-approval.
     """
     try:

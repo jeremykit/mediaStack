@@ -10,7 +10,7 @@ import os
 
 from app.database import get_db
 from app.models import Admin, VideoFile, Tag, Category, Download
-from app.models.video import VideoStatus, FileType
+from app.models.video import VideoStatus, FileType, SourceType
 from app.schemas.video import (
     VideoUpdate, VideoResponse, VideoPlayResponse,
     SetCategoryRequest, SetTagsRequest,
@@ -75,6 +75,7 @@ async def list_videos(
     category_id: Optional[int] = Query(None),
     tag_ids: Optional[str] = Query(None, description="Comma-separated tag IDs"),
     status: Optional[VideoStatus] = Query(None, description="Filter by video status (logged-in users only)"),
+    source_type: Optional[SourceType] = Query(None, description="Filter by source type (recorded/uploaded)"),
     page: int = Query(1, ge=1),
     page_size: int = Query(15, ge=1, le=100),
     x_view_code: Optional[str] = Header(None, alias="X-View-Code"),
@@ -97,6 +98,9 @@ async def list_videos(
 
     if category_id:
         query = query.where(VideoFile.category_id == category_id)
+
+    if source_type:
+        query = query.where(VideoFile.source_type == source_type)
 
     # Status filtering: only for logged-in users
     if current_user is not None:
@@ -126,6 +130,8 @@ async def list_videos(
         count_query = count_query.where(VideoFile.title.ilike(f"%{search}%"))
     if category_id:
         count_query = count_query.where(VideoFile.category_id == category_id)
+    if source_type:
+        count_query = count_query.where(VideoFile.source_type == source_type)
     if current_user is not None:
         if status:
             count_query = count_query.where(VideoFile.status == status)

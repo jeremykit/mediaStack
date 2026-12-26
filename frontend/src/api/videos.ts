@@ -2,6 +2,7 @@ import api from './index'
 import type { Page } from './pagination'
 
 export type VideoStatus = 'pending' | 'published' | 'offline'
+export type VideoSourceType = 'recorded' | 'uploaded'
 
 export interface VideoCategory {
   id: number
@@ -25,7 +26,7 @@ export interface Video {
   duration: number | null
   thumbnail: string | null
   view_count: number
-  source_type: 'recorded' | 'uploaded'
+  source_type: VideoSourceType
   file_type: 'video' | 'audio'
   status: VideoStatus
   reviewed_at: string | null
@@ -46,6 +47,7 @@ export interface VideoListParams {
   category_id?: number
   tag_ids?: string
   status?: VideoStatus
+  source_type?: VideoSourceType
   page?: number
   page_size?: number
 }

@@ -1,5 +1,7 @@
 # MediaStack Video Trimming and Audio Features Implementation Plan
 
+> **2026-12-26 实现变更**：裁剪范围已由「仅录制视频」扩展为「所有 `file_type='video'` 的视频（含 `source_type='uploaded'`）」；`video_trimmer.py` 不再校验 `source_type`。下文关于裁剪范围的原始需求保留作历史背景。
+
 ## Overview
 
 This plan implements four major features based on the updated requirements document:

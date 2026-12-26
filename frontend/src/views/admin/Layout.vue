@@ -270,11 +270,6 @@ const IconVideo = () => h('svg', { viewBox: '0 0 24 24', fill: 'none', xmlns: 'h
   h('path', { d: 'M16 10L22 7V17L16 14V10Z', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linejoin': 'round' })
 ])
 
-const IconUpload = () => h('svg', { viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
-  h('path', { d: 'M12 4V16M12 4L8 8M12 4L16 8', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
-  h('path', { d: 'M4 17V19C4 20.1046 4.89543 21 6 21H18C19.1046 21 20 20.1046 20 19V17', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' })
-])
-
 const IconTag = () => h('svg', { viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
   h('path', { d: 'M3 10.5V5C3 3.89543 3.89543 3 5 3H10.5L21 13.5L13.5 21L3 10.5Z', stroke: 'currentColor', 'stroke-width': '2' }),
   h('circle', { cx: '8', cy: '8', r: '1.5', fill: 'currentColor' })
@@ -318,7 +313,6 @@ const recordingMenuItems: MenuItem[] = [
 
 const contentMenuItems: MenuItem[] = [
   { path: '/admin/videos', label: '视频管理', icon: IconVideo },
-  { path: '/admin/upload', label: '文件上传', icon: IconUpload },
   { path: '/admin/categories', label: '分类管理', icon: IconGrid },
   { path: '/admin/tags', label: '标签管理', icon: IconTag },
   { path: '/admin/view-codes', label: '观看码管理', icon: IconKey }

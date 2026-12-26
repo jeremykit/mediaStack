@@ -39,7 +39,7 @@ const router = createRouter({
         { path: 'categories', name: 'admin-categories', component: () => import('../views/admin/Categories.vue') },
         { path: 'tags', name: 'admin-tags', component: () => import('../views/admin/Tags.vue') },
         { path: 'view-codes', name: 'admin-view-codes', component: () => import('../views/admin/ViewCodes.vue') },
-        { path: 'upload', name: 'admin-upload', component: () => import('../views/admin/Upload.vue') }
+        { path: 'upload', redirect: '/admin/videos' }
       ]
     }
   ]
