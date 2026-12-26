@@ -112,7 +112,12 @@ class RecorderService:
         cmd += ["-i", url, "-bsf:a", "aac_adtstoasc", "-c", "copy", "-f", "mp4"]
 
         if settings.record_fragmented_mp4:
-            cmd += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]
+            # `delay_moov` waits until the first fragment before writing moov. With only
+            # `empty_moov`, moov is written before `aac_adtstoasc` has produced the AAC
+            # AudioSpecificConfig, so the mp4a/esds box lacks tag 0x05. FFmpeg/ffprobe
+            # tolerate that (profile=-1), but nginx-vod-module rejects the file with
+            # VOD_BAD_DATA ("no extra data was parsed for track") and every /vod/ URL 404s.
+            cmd += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof+delay_moov"]
             if settings.record_fragment_duration_us > 0:
                 cmd += [
                     "-frag_duration", str(settings.record_fragment_duration_us),

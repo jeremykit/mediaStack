@@ -34,7 +34,11 @@ def test_fragmented_recording_needs_no_finalize_step():
     assert "-nostdin" in cmd
     assert "-progress" in cmd and cmd[cmd.index("-progress") + 1] == "pipe:1"
     assert cmd[cmd.index("-bsf:a") + 1] == "aac_adtstoasc"
-    assert cmd[cmd.index("-movflags") + 1] == "+frag_keyframe+empty_moov+default_base_moof"
+    assert cmd[cmd.index("-movflags") + 1] == "+frag_keyframe+empty_moov+default_base_moof+delay_moov"
+    # delay_moov is required for AAC: without it the moov is written before
+    # aac_adtstoasc provides the AudioSpecificConfig, esds has no tag 0x05 and
+    # nginx-vod-module answers 404 for every /vod/ URL of the recording.
+    assert "delay_moov" in cmd[cmd.index("-movflags") + 1]
     assert "+faststart" not in cmd, "faststart would add a full-file rewrite on exit"
     assert cmd[cmd.index("-frag_duration") + 1] == "2000000"
     assert cmd[cmd.index("-min_frag_duration") + 1] == "1000000"
