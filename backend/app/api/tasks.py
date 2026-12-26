@@ -8,7 +8,7 @@ import asyncio
 import os
 
 from app.database import get_db
-from app.models import Admin, RecordTask, LiveSource, TaskStatus
+from app.models import Admin, RecordTask, LiveSource, TaskStatus, VideoFile
 from app.schemas.task import TaskResponse, TaskWithSourceResponse
 from app.api.deps import get_current_user
 from app.schemas.page import PageResponse
@@ -182,13 +182,47 @@ async def repair_recording(
     return task
 
 
+async def _videos_for_task(db: AsyncSession, task: RecordTask) -> list[VideoFile]:
+    """Videos that originate from this recording task (same task_id or recording file).
+
+    Recording tasks and 录制管理 are independent domains. A task can have a linked
+    VideoFile row (created by `RecorderService._register_video`); after the video was
+    trimmed, `VideoFile.file_path` may already point at a different trimmed file, so
+    the `task_id` link is the primary relation. The filename fallback covers rows whose
+    `task_id` was already nulled by an earlier task deletion.
+    """
+    result = await db.execute(select(VideoFile).where(VideoFile.task_id == task.id))
+    videos = list(result.scalars().all())
+    if not task.file_path:
+        return videos
+
+    target = os.path.basename(str(task.file_path).replace("\\", "/"))
+    if not target:
+        return videos
+    candidates = await db.execute(
+        select(VideoFile).where(VideoFile.task_id.is_(None), VideoFile.file_path.endswith(target))
+    )
+    for video in candidates.scalars().all():
+        name = os.path.basename(str(video.file_path).replace("\\", "/"))
+        if name == target:
+            videos.append(video)
+    return videos
+
+
 @router.delete("/tasks/{task_id}", status_code=204)
 async def delete_task(
     task_id: int,
     db: AsyncSession = Depends(get_db),
     current_user: Admin = Depends(get_current_user)
 ):
-    """Delete a recording task and its file (admin only)."""
+    """Delete a recording task record only (admin only).
+
+    Tasks and the 录制管理 video library are separate domains. If a VideoFile was
+    generated from this task, deleting the task keeps both the video row and its mp4
+    (and only unlinks `task_id`), so the video stays playable/trimmable in 录制管理.
+    Only a leftover recording file that no VideoFile references (e.g. an unplayable
+    failed recording) is removed from disk.
+    """
     result = await db.execute(
         select(RecordTask).where(RecordTask.id == task_id)
     )
@@ -200,13 +234,20 @@ async def delete_task(
     if task.status == TaskStatus.recording:
         raise HTTPException(status_code=400, detail="Cannot delete a task that is currently recording")
 
+    related_videos = await _videos_for_task(db, task)
+    keep_file = bool(related_videos)
+    if keep_file:
+        for video in related_videos:
+            if video.task_id == task.id:
+                video.task_id = None
+
     file_path = resolve_storage_path(task.file_path)
 
     await db.delete(task)
     await db.commit()
 
-    # Delete the physical file if it exists
-    if file_path and os.path.exists(file_path):
+    # Only remove an orphan recording artifact; never touch files owned by a video row
+    if not keep_file and file_path and os.path.exists(file_path):
         try:
             os.remove(file_path)
         except OSError:

@@ -253,7 +253,7 @@ const handleRepair = async (row: Task & { repairing?: boolean }) => {
 const handleDelete = async (row: Task & { deleting?: boolean }) => {
   try {
     await ElMessageBox.confirm(
-      `确定要删除录制任务 "${row.source_name}" 吗？此操作不可恢复。`,
+      `确定要删除录制任务 "${row.source_name}" 吗？仅删除这条任务记录，「录制管理」中对应的视频及文件不受影响；没有关联视频的残留录制文件会一并清理。`,
       '确认删除',
       {
         confirmButtonText: '删除',
