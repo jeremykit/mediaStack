@@ -31,9 +31,13 @@
       <el-table-column prop="file_size" label="文件大小" width="120">
         <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
       </el-table-column>
-      <el-table-column prop="error_message" label="错误信息" min-width="200" show-overflow-tooltip>
+      <el-table-column prop="error_message" label="录制结果信息" min-width="200" show-overflow-tooltip>
         <template #default="{ row }">
-          <span v-if="row.error_message" class="error-text">{{ row.error_message }}</span>
+          <span
+            v-if="row.error_message"
+            class="result-text"
+            :class="isResultSuccess(row) ? 'is-success' : 'is-error'"
+          >{{ formatResultMessage(row) }}</span>
           <span v-else>-</span>
         </template>
       </el-table-column>
@@ -108,8 +112,11 @@
         </div>
 
         <div class="task-card-row" v-if="task.error_message">
-          <span class="task-card-label">错误</span>
-          <span class="task-card-value error-text">{{ task.error_message }}</span>
+          <span class="task-card-label">结果信息</span>
+          <span
+            class="task-card-value result-text"
+            :class="isResultSuccess(task) ? 'is-success' : 'is-error'"
+          >{{ formatResultMessage(task) }}</span>
         </div>
 
         <div class="task-card-actions">
@@ -172,6 +179,14 @@ const currentPage = ref(1)
 const pageSize = ref(15)
 const total = ref(0)
 let refreshTimer: number | null = null
+
+// 录制成功但旧数据状态仍为 interrupted 时，按转封装成功记录识别
+const isResultSuccess = (row: Task) =>
+  row.status === 'completed' ||
+  (row.status === 'interrupted' && (row.error_message || '').includes('remuxed to standard faststart MP4'))
+
+const formatResultMessage = (row: Task) =>
+  `【${isResultSuccess(row) ? '成功' : '异常'}】${row.error_message}`
 
 const loadTasks = async () => {
   loading.value = true
@@ -544,9 +559,16 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
   }
 }
 
-.error-text {
-  color: var(--el-color-danger);
+.result-text {
   font-size: 12px;
   word-break: break-all;
+}
+
+.result-text.is-success {
+  color: #10b981;
+}
+
+.result-text.is-error {
+  color: var(--el-color-danger);
 }
 </style>

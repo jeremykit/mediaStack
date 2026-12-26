@@ -150,10 +150,10 @@ Access the application at `http://localhost`.
 - Set `RECORD_FRAGMENTED_MP4=false` to fall back to the legacy `-movflags +faststart` mode (interruption then leaves a file without `moov`, repairable only with untrunc + a reference file).
 - Process management in `RecorderService._processes` / `_tasks` (task_id -> Process / asyncio task)
 - Upstream stall detection: `-progress pipe:1` is consumed by `_drain_progress()`; `_watch_progress()` stops the recording when neither `out_time_us` nor output size advances for `RECORD_IDLE_TIMEOUT` (default 45s). This covers dead-but-open RTMP connections and HLS playlist polling.
-- Exit code 255 is ambiguous (both SIGTERM and `Task finished with error code: -1`). Status is decided from `_stopping` / `_idle_stop` / `_forced_kill` markers plus `MUX_ERROR_MARKERS` in stderr, so muxer errors become `failed` with the real error message instead of `interrupted`.
+- FFmpeg's exit code after SIGTERM varies by platform (0/1/255) and 255 is also used for `Task finished with error code: -1`. `_classify_exit()` checks `MUX_ERROR_MARKERS` first (always `failed`), then `_forced_kill`, then a graceful stop marker (`_stopping` / `_idle_stop`, provisional `interrupted`), then rc=0 (`completed`). Once the final file passes `probe()` + `decode_verified()` and is registered, a provisional `interrupted` status is promoted to `completed`; an unplayable output sets status to `failed`.
 - Post-recording remux (`_remux_recording()`, enabled by `RECORD_REMUX_ENABLED`): once FFmpeg exits, the fragmented file is losslessly remuxed with `-c copy -movflags +faststart` to a temp file, verified by `media_probe.probe()` and `media_probe.decode_verified()` (full `ffmpeg -v error -f null -`), and atomically replaced in place. Result is a standard moov-at-front MP4 that video editors and nginx-vod handle reliably. A failed remux leaves the playable fragmented file untouched.
 - Graceful shutdown: SIGTERM, wait `RECORD_STOP_TIMEOUT` (default 30s) for FFmpeg to finalize, then SIGKILL. `RecorderService.shutdown_all()` runs from the FastAPI lifespan shutdown so deploys/restarts finalize recordings instead of leaving them without an index.
-- Per-task FFmpeg log: `<RECORD_LOG_DIR>/record_<task_id>.log` (full stderr); the last 500 characters are also stored in `record_tasks.error_message`
+- Per-task FFmpeg log: `<RECORD_LOG_DIR>/record_<task_id>.log` (full stderr). `record_tasks.error_message` holds both errors and informational notes (e.g. `remuxed to standard faststart MP4`); the admin task list renders it under 「录制结果信息」 with a `【成功】`/`【异常】` prefix.
 - Duration extraction via ffprobe and full-decode verification after recording completes
 - `docker compose exec -T mediastack-server python scripts/active_recordings.py [--stop]` lists/stops running recordings; the deploy scripts run it before `docker compose down`
 
@@ -168,7 +168,7 @@ Access the application at `http://localhost`.
 
 **Task Status Flow:**
 - `pending` → `recording` → `completed`/`failed`/`interrupted`
-- Status 255 from FFmpeg indicates user interruption (SIGTERM)
+- A graceful stop is provisional `interrupted` only until the remuxed file passes probe + full decode; then it becomes `completed`. Real muxing errors are `failed` even if a stop was requested.
 
 **Database Initialization:**
 - Alembic migrations run on startup via `run_migrations()` in `main.py`

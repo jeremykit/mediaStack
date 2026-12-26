@@ -85,8 +85,17 @@ def test_mux_errors_are_distinguished_from_graceful_stop():
 
     RecorderService._stopping.add(54)
     try:
-        status, _ = RecorderService._classify_exit(54, 255, "Exiting normally, received signal 15.")
-        assert status == TaskStatus.interrupted
+        for rc in (1, 255):
+            status, _ = RecorderService._classify_exit(54, rc, "Exiting normally, received signal 15.")
+            assert status == TaskStatus.interrupted
+        status, _ = RecorderService._classify_exit(54, 0, "Exiting normally, received signal 15.")
+        assert status == TaskStatus.completed
+        # A mux error during a stop must still be classified as failed
+        status, message = RecorderService._classify_exit(
+            54, 255, "Malformed AAC bitstream detected ... Conversion failed!"
+        )
+        assert status == TaskStatus.failed
+        assert "Conversion failed" in message
     finally:
         RecorderService._stopping.discard(54)
 

@@ -226,10 +226,14 @@ class RecorderService:
         was_stopped = task_id in cls._stopping or task_id in cls._idle_stop
         if task_id in cls._forced_kill:
             return TaskStatus.failed, "FFmpeg killed by signal 9 (graceful stop timed out)"
-        if was_stopped and returncode in (0, 255):
-            return TaskStatus.interrupted, None
-        if returncode == 0 and not has_mux_error:
+        if has_mux_error:
+            return TaskStatus.failed, stderr_tail[-500:] or "FFmpeg muxing error"
+        if returncode == 0:
             return TaskStatus.completed, None
+        if was_stopped:
+            # FFmpeg's exit code on SIGTERM varies by platform (0/1/255); with no
+            # muxing error this is a graceful stop, not a failure.
+            return TaskStatus.interrupted, None
         if returncode < 0:
             return TaskStatus.failed, f"FFmpeg killed by signal {-returncode}"
         return TaskStatus.failed, stderr_tail[-500:] or f"FFmpeg exit code {returncode}"
@@ -395,7 +399,13 @@ class RecorderService:
                             task.error_message, f"output file is not playable ({reason}) - repair required"
                         )
                         logger.error("record task %s produced an unplayable file: %s", task_id, reason)
+                        task.status = TaskStatus.failed
                     else:
+                        # A graceful stop (user stop / idle watchdog) may exit with 255 even
+                        # though the final remuxed MP4 is complete and playable. Promote the
+                        # provisional 'interrupted' status once the file passes validation.
+                        if task.status == TaskStatus.interrupted:
+                            task.status = TaskStatus.completed
                         await cls._register_video(db, task, final_path)
                 else:
                     task.error_message = task.error_message or "no output file was produced"
